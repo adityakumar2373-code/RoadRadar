@@ -37,6 +37,7 @@ export const useS = create(() => ({
   error: "",
   panel: null,
   notice: "",
+  /** @type {[number, number]} */
   center: [param("x", HOME[0], -180, 180), param("y", HOME[1], -84, 84)],
   zoom: param("z", homeZoom(), 2, 20),
   bearing: param("b", 0, -180, 180),
@@ -66,6 +67,8 @@ export const useS = create(() => ({
   drafts: read("drafts", []),
   mode: "live",
   source: "No traffic feed",
+  incidentProvider: "",
+  incidentTime: 0,
   incidentWarning: "Waiting for an incident feed.",
   gpsKind: "",
   flows: new Map(),

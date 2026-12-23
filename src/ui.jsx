@@ -122,7 +122,7 @@ export function Sheet({
     </section>
   );
 }
-export function Row({ place, action, icon }) {
+export function Row({ place, action, icon = null }) {
   return (
     <button className="row" onClick={action}>
       <span className="symbol">
@@ -147,7 +147,7 @@ export function Metrics({ items }) {
     </div>
   );
 }
-export function Finder({ pick = go, placeholder }) {
+export function Finder({ pick = go, placeholder = "" }) {
   const s = useS(),
     [q, query] = useState(""),
     [more, add] = useState([]),

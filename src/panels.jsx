@@ -64,6 +64,23 @@ import {
 } from "./ui.jsx";
 import { Routes, Fleet } from "./travel.jsx";
 import { History, Playback, Alerts, Insights } from "./history.jsx";
+/** @type {Array<[keyof ReturnType<typeof get>, string, import("lucide-react").LucideIcon]>} */
+const layerOptions = [
+  ["showFlow", "Traffic flow", TrafficCone],
+  ["showCars", "Vehicles", CarFront],
+  ["showEvents", "Incidents", MapPin],
+  ["labels", "Map labels", Languages],
+  ["buildings", "3D buildings", Building2],
+  ["weatherLayer", "Weather", CloudSun],
+];
+/** @type {Array<[string, import("lucide-react").LucideIcon, string]>} */
+const settingsLinks = [
+  ["layers", Layers, "Map layers"],
+  ["alerts", Bell, "Traffic alerts"],
+  ["share", Share2, "Share map"],
+  ["insights", ChartColumn, "Traffic insights"],
+  ["sources", Info, "Data sources"],
+];
 function LayerPanel() {
   const s = useS();
   return (
@@ -101,14 +118,7 @@ function LayerPanel() {
         </p>
       )}
       <hr />
-      {[
-        ["showFlow", "Traffic flow", TrafficCone],
-        ["showCars", "Vehicles", CarFront],
-        ["showEvents", "Incidents", MapPin],
-        ["labels", "Map labels", Languages],
-        ["buildings", "3D buildings", Building2],
-        ["weatherLayer", "Weather", CloudSun],
-      ].map(([k, label, I]) => (
+      {layerOptions.map(([k, label, I]) => (
         <Toggle key={k} value={s[k]} change={() => set({ [k]: !s[k] })}>
           <I />
           {t(label)}
@@ -197,13 +207,7 @@ function SettingsPanel() {
         </select>
       </label>
       <hr />
-      {[
-        ["layers", Layers, "Map layers"],
-        ["alerts", Bell, "Traffic alerts"],
-        ["share", Share2, "Share map"],
-        ["insights", ChartColumn, "Traffic insights"],
-        ["sources", Info, "Data sources"],
-      ].map(([p, I, n]) => (
+      {settingsLinks.map(([p, I, n]) => (
         <button key={p} className="toggle" onClick={() => panel(p)}>
           <I />
           {t(n)}

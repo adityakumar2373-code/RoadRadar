@@ -5,7 +5,7 @@ RUN npm ci
 COPY src src
 COPY scripts/pwa.mjs scripts/pwa.mjs
 COPY public public
-COPY vite.config.js index.html ./
+COPY tsconfig.json vite.config.js index.html ./
 ARG VITE_API_URL=/api
 RUN npm run build
 FROM nginx:alpine AS web

@@ -71,7 +71,7 @@ async function request(mode, x, y, z, dark, key, redraw) {
         if (!l) continue;
         for (let i = 0; i < l.length; i++) {
           const f = l.feature(i),
-            kind = f.properties.class,
+            kind = String(f.properties.class ?? ""),
             s = 512 / f.extent;
           if (
             (k === "place" &&
@@ -86,7 +86,7 @@ async function request(mode, x, y, z, dark, key, redraw) {
               g.textAlign = "center";
               g.fillStyle = p.text;
               g.fillText(
-                f.properties["name:en"] || f.properties.name || "",
+                String(f.properties["name:en"] || f.properties.name || ""),
                 a[0].x * s,
                 a[0].y * s,
               );
@@ -151,6 +151,7 @@ export class SoftwareMap {
     this.g = this.canvas.getContext("2d");
     this.events = {};
     const { center, zoom, pitch, bearing } = get();
+    /** @type {{center: [number, number], zoom: number, pitch: number, bearing: number}} */
     this.cam = { center, zoom, pitch, bearing };
     this.land = new RBush();
     this.land.load(
@@ -222,6 +223,7 @@ export class SoftwareMap {
       f,
     };
   }
+  /** @param {readonly number[]} point */
   unproject([x, y]) {
     const u = x - this.w / 2,
       v = y - this.h / 2,

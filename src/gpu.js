@@ -10,7 +10,11 @@ function load(type) {
     geometries.set(
       type,
       loader.loadAsync("/models/" + type + ".glb").then((m) => {
-        const g = m.scene.children[0].geometry.toNonIndexed();
+        const mesh = m.scene.children.find((child) => child instanceof T.Mesh);
+        if (!mesh) throw new Error("Missing vehicle mesh");
+        const g = mesh.geometry.index
+          ? mesh.geometry.toNonIndexed()
+          : mesh.geometry;
         g.computeVertexNormals();
         return g;
       }),

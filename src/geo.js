@@ -61,6 +61,7 @@ export function project(a, b, p) {
   const q = lerp(a, b, t);
   return { q, d: dist(q, p), t };
 }
+/** @param {readonly number[]} coord */
 export const local = ([x, y]) =>
   x >= 85.74 && x < 85.927 && y >= 20.183 && y < 20.388;
 export const rank = (k) =>

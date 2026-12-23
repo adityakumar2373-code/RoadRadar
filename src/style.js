@@ -6,6 +6,7 @@ export const satellite =
   dem =
     "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
   satZoom = +(import.meta.env?.VITE_SATELLITE_MAXZOOM || 14);
+/** @type {import("maplibre-gl").RasterSourceSpecification} */
 export const satelliteSource = {
   type: "raster",
   tileSize: 256,
@@ -112,16 +113,19 @@ export function flowData(s) {
   }
   return [fc(lines), fc(heat)];
 }
+/** @returns {import("maplibre-gl").StyleSpecification} */
 export function style(world) {
   const s = get(),
     p = palette(s.dark),
     sat = ["satellite", "hybrid"].includes(s.theme),
     pure = s.theme === "satellite",
     terrain = s.theme === "terrain";
-  const sources = {},
-    layers = [
-      { id: "bg", type: "background", paint: { "background-color": p.bg } },
-    ];
+  /** @type {import("maplibre-gl").StyleSpecification["sources"]} */
+  const sources = {};
+  /** @type {import("maplibre-gl").LayerSpecification[]} */
+  const layers = [
+    { id: "bg", type: "background", paint: { "background-color": p.bg } },
+  ];
   const src = (id, data) =>
     (sources[id] = { type: "geojson", data, maxzoom: 18, tolerance: 0.42 });
   function add(

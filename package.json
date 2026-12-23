@@ -5,27 +5,33 @@
   "private": true,
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/pwa.mjs",
+    "build": "npm run typecheck && vite build && node scripts/pwa.mjs",
     "preview": "vite preview",
     "models": "node scripts/models.mjs",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.6",
+    "@gltf-transform/core": "^4.2.1",
+    "@mapbox/vector-tile": "^2.0.4",
     "lucide-react": "^0.545.0",
     "maplibre-gl": "^5.12.0",
+    "pbf": "^4.0.1",
+    "rbush": "^4.0.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "three": "^0.181.0",
-    "zustand": "^5.0.8",
-    "rbush": "^4.0.1",
-    "@mapbox/vector-tile": "^2.0.4",
-    "pbf": "^4.0.1",
-    "@gltf-transform/core": "^4.2.1"
+    "zustand": "^5.0.8"
   },
   "devDependencies": {
-    "vite": "^7.3.1",
+    "@maplibre/maplibre-gl-style-spec": "^24.8.1",
+    "@types/rbush": "^4.0.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.181.0",
     "prettier": "^3.6.2",
-    "@maplibre/maplibre-gl-style-spec": "^24.8.1"
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1"
   }
 }

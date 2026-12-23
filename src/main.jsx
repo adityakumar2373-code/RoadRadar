@@ -165,6 +165,7 @@ function Header() {
     </div>
   );
 }
+/** @type {Array<[string, string, import("lucide-react").LucideIcon]>} */
 const nav = [
   ["traffic", "Traffic", Activity],
   ["incidents", "Incidents", TriangleAlert],
@@ -642,7 +643,13 @@ initCity()
   });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") panel();
-  if (e.key === "/" && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) {
+  if (
+    e.key === "/" &&
+    !(
+      e.target instanceof Element &&
+      e.target.closest("input,select,textarea,[contenteditable]")
+    )
+  ) {
     e.preventDefault();
     panel("search");
   }

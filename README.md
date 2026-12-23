@@ -103,11 +103,14 @@ Replace the example OSM way ID with an observed way. The manual command is an al
 ## Tests and operational checks
 
 ```powershell
+npm.cmd run typecheck
 npm.cmd test
 npm.cmd run build
 node scripts/check-build.mjs
 .\.venv\Scripts\python.exe -m pytest -q
 ```
+
+The production build runs TypeScript checks on the existing JavaScript and JSX before bundling. Use `npm run typecheck` to check the application and Vite configuration without creating a build.
 
 The JS tests exercise local search, geometry, routing for all six modes, closures, simulation, GLB headers, map style validation and data isolation. Python tests use a temporary SQLite database, synthetic unit-test inputs and real OSM geometry with no external API calls. The build checker checks the service worker inventory, 17 models and every building tile. The Vite warning about large modules refers to MapLibre and the lazy-loaded Three.js renderer.
 
