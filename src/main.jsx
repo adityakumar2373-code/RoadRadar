@@ -254,6 +254,9 @@ function Controls() {
           >
             <span>
               <I />
+              {p === "vehicles" && s.broadcasting && (
+                <b aria-label="Sharing location">●</b>
+              )}
               {p === "incidents" && s.incidents.length > 0 && (
                 <b>{s.incidents.length}</b>
               )}

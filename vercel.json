@@ -9,8 +9,11 @@
     }
   ],
   "functions": {
+    "api/gps.py": {
+      "includeFiles": "{backend/__init__.py,backend/live_store.py}"
+    },
     "api/traffic.py": {
-      "includeFiles": "{backend/__init__.py,backend/providers.py,public/data/city.bin}",
+      "includeFiles": "{backend/__init__.py,backend/providers.py,backend/live_store.py,backend/online.py,public/data/city.bin}",
       "maxDuration": 45
     }
   }

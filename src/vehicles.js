@@ -130,7 +130,91 @@ export function hitCar(p) {
   return true;
 }
 
+let writer = "",
+  reader = "",
+  shareTimer,
+  shareEnd;
+export async function copyViewer() {
+  if (!reader)
+    return toast("Waiting for a fresh GPS fix with accuracy within 100 m.");
+  try {
+    await navigator.clipboard.writeText(reader);
+    toast("Viewer code copied. Send privately to a trusted person.");
+  } catch {
+    toast("Allow clipboard access to copy the code.");
+  }
+}
+const send = (secret, method, value = undefined) =>
+  fetch("/api/gps", {
+    method,
+    redirect: "error",
+    cache: "no-store",
+    keepalive: method === "DELETE",
+    headers: {
+      Authorization: "Bearer " + secret,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(value),
+    signal: AbortSignal.timeout(8000),
+  });
+export function stopSharing() {
+  clearTimeout(shareTimer);
+  clearTimeout(shareEnd);
+  const secret = writer;
+  writer = reader = "";
+  if (secret) {
+    set({ broadcasting: false });
+    send(secret, "DELETE").catch(() => {});
+  }
+}
+export function sharePosition() {
+  if (writer || !get().sharing || get().gpsKind !== "device" || get().replay)
+    return;
+  const secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>
+    n.toString(16).padStart(2, "0"),
+  ).join("");
+  writer = secret;
+  set({ broadcasting: true });
+  shareEnd = setTimeout(stopSharing, 3600000);
+  let previous = 0;
+  async function publish() {
+    if (writer !== secret) return;
+    const fix = candidates()[0];
+    if (fix?.device && fix.timestamp > previous && fix.accuracy <= 100) {
+      try {
+        const res = await send(secret, "POST", {
+          consent: true,
+          lng: fix.coord[0],
+          lat: fix.coord[1],
+          speed: fix.speed,
+          type: fix.type,
+          accuracy: fix.accuracy,
+          angle: fix.headingKnown ? fix.angle : null,
+          timestamp: fix.timestamp,
+        });
+        if (!res.ok) throw Error();
+        const data = await res.json();
+        if (writer !== secret) {
+          send(secret, "DELETE").catch(() => {});
+          return;
+        }
+        if (!/^[a-f0-9]{64}$/.test(data.viewer)) throw Error();
+        reader = data.viewer;
+        previous = fix.timestamp;
+      } catch {
+        if (writer === secret) {
+          stopSharing();
+          toast("GPS sharing failed. Sharing stopped.");
+        }
+        return;
+      }
+    }
+    if (writer === secret) shareTimer = setTimeout(publish, 4000);
+  }
+  publish();
+}
 function clearFeed() {
+  stopSharing();
   session++;
   totals = startTrip();
   clearInterval(gpsTimer);
@@ -215,9 +299,10 @@ export function startDevice(type) {
 }
 export async function startGPS(access) {
   if (get().replay) return toast("Return to now before using GPS.");
-  if (!api || !access)
+  if ((!api && !get().sharing) || !access)
     return toast("A secure fleet API and viewer token are required.");
   if (
+    api &&
     !/^https:\/\//i.test(api) &&
     !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(api) &&
     !/^\/(?!\/)/.test(api)
@@ -230,7 +315,7 @@ export async function startGPS(access) {
   async function poll() {
     if (run !== session) return;
     try {
-      const res = await fetch(api + "/gps", {
+      const res = await fetch((api || "/api") + "/gps", {
         headers: { Authorization: "Bearer " + token },
         cache: "no-store",
         redirect: "error",
@@ -246,15 +331,14 @@ export async function startGPS(access) {
             /^GPS-[a-f0-9]{12}$/.test(c.id) &&
             Number.isInteger(c.type) &&
             sizes[c.type] &&
-            Number.isFinite(c.speed) &&
-            c.speed >= 0 &&
+            ((!api && c.speed === null) ||
+              (Number.isFinite(c.speed) && c.speed >= 0 && c.speed <= 230)) &&
             Number.isFinite(c.angle) &&
             Array.isArray(c.coord) &&
             c.coord.length === 2 &&
             c.coord.every(Number.isFinite) &&
             Math.abs(c.coord[0]) <= 180 &&
             Math.abs(c.coord[1]) <= 84 &&
-            c.speed <= 230 &&
             c.angle >= 0 &&
             c.angle < 360,
         )

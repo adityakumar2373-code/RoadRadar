@@ -45,6 +45,9 @@ import {
   drawModel,
   startGPS,
   startDevice,
+  sharePosition,
+  stopSharing,
+  copyViewer,
   tripStats,
 } from "./vehicles.js";
 import { duration } from "./trip.js";
@@ -215,7 +218,36 @@ export function Fleet() {
           <button className="primary" onClick={disconnect}>
             Stop {s.gpsKind === "device" ? "my location" : "fleet GPS"}
           </button>
-          {s.gpsKind === "device" && <Trip fix={list[0]} />}
+          {s.gpsKind === "device" && (
+            <>
+              <Trip fix={list[0]} />
+              {(s.sharing || s.broadcasting) && (
+                <>
+                  <h3>Private location sharing</h3>
+                  <p>
+                    Anyone with your code can see your precise location, speed
+                    and vehicle type. RoadRadar sends the latest fix to its
+                    server for up to 30 seconds. Keep this tab open. Sharing
+                    ends after one hour or when you stop.
+                  </p>
+                  {s.broadcasting ? (
+                    <>
+                      <button className="primary" onClick={copyViewer}>
+                        Copy viewer code
+                      </button>
+                      <button className="row" onClick={stopSharing}>
+                        Stop sharing
+                      </button>
+                    </>
+                  ) : (
+                    <button className="primary" onClick={sharePosition}>
+                      Share my GPS for 1 hour
+                    </button>
+                  )}
+                </>
+              )}
+            </>
+          )}
           <h3>Received · {candidates().length}</h3>
           {!list.length && <small>Waiting for fresh GPS positions…</small>}
           {list.map((v) => (
@@ -241,8 +273,8 @@ export function Fleet() {
           <h3>My device</h3>
           <p>
             Use your phone’s location as your vehicle position. RoadRadar does
-            not send this fix to the fleet API. Map and weather services can
-            receive the area in view. Set up before travel.
+            not share your fix unless you choose to share it. Map and weather
+            services can receive the area in view. Set up before travel.
           </p>
           <label>
             My vehicle type
@@ -260,12 +292,18 @@ export function Fleet() {
           </button>
           <hr />
           <h3>Authorized fleet</h3>
-          {api ? (
+          {api || s.sharing ? (
             <>
-              <p>Connect vehicles whose operators have explicitly opted in.</p>
+              <p>
+                {api
+                  ? "Connect vehicles whose operators have explicitly opted in."
+                  : "Paste up to 10 private viewer codes from consenting drivers, separated by commas."}
+              </p>
               <input
                 type="password"
-                placeholder="Fleet viewer token"
+                placeholder={
+                  api ? "Fleet viewer token" : "Private viewer codes"
+                }
                 value={token}
                 autoComplete="off"
                 onChange={(e) => change(e.target.value)}
@@ -274,7 +312,7 @@ export function Fleet() {
                 disabled={!token}
                 className="primary"
                 onClick={() => {
-                  startGPS(token);
+                  startGPS(api ? token : token.replace(/\s/g, ""));
                   change("");
                 }}
               >
@@ -283,7 +321,8 @@ export function Fleet() {
             </>
           ) : (
             <small>
-              A separate fleet service is required for other vehicles.
+              Private sharing is off. The site owner can enable it with Redis
+              and ENABLE_GPS. You can still follow your own device.
             </small>
           )}
         </>

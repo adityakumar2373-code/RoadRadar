@@ -1,11 +1,12 @@
-"""Vercel request handler. Only public road conditions, no GPS or history."""
+"""Vercel request handler. Public road conditions and optional aggregate forecasts."""
 
 import asyncio, json, logging, threading, time, sys
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend import providers
+from backend import providers, live_store, online
+import os
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 _lock = threading.Lock()
@@ -19,6 +20,13 @@ def snapshot():
         if time.monotonic() >= _expires:
             try:
                 result = asyncio.run(providers.refresh())
+                result["sharing"] = bool(
+                    live_store.credentials() and os.getenv("ENABLE_GPS") == "true"
+                )
+                try:
+                    online.attach(result)
+                except Exception:
+                    result["learningError"] = True
                 _body = json.dumps(
                     result, allow_nan=False, separators=(",", ":")
                 ).encode()

@@ -243,7 +243,7 @@ function Sources() {
       <small>
         {api
           ? "Connected service configured. Road history depends on retention settings."
-          : "Current conditions only. History and forecasts require a persistent service."}
+          : "See Traffic for forecast readiness. Replay requires the persistent service."}
       </small>
       <small>
         TomTom map colours show relative traffic speeds where available in India
@@ -316,6 +316,62 @@ function Sources() {
     </Sheet>
   );
 }
+function Predictions({ road = null }) {
+  const s = useS();
+  if (api || s.replay) return null;
+  const rows = s.learning?.filter((r) => !road || road.id === r.id);
+  return (
+    <>
+      <h3>AI traffic predictions</h3>
+      {!rows?.length ? (
+        <small>
+          {s.learningError
+            ? "History storage unavailable."
+            : !s.updated
+              ? "Waiting for current speeds."
+              : road
+                ? "No stored model for this segment."
+                : "Forecasts need licensed speed history. Connect Redis and enable ALLOW_HISTORY to collect samples."}
+        </small>
+      ) : (
+        <>
+          <small>
+            Predicted speed loss vs free flow · 15, 30 and 60 minutes. Each
+            model needs 2,016 five-minute samples and must outperform unchanged
+            traffic.
+          </small>
+          {rows.map((r) => (
+            <div key={r.id}>
+              <p>
+                {named(net.byId.get(r.id))} · {r.id}
+              </p>
+              <progress
+                className="history-progress"
+                max={r.minimum}
+                value={Math.min(r.bins, r.minimum)}
+              />
+              <small>
+                {r.bins} samples ·{" "}
+                {r.bins < r.minimum
+                  ? "Collecting history"
+                  : r.predictions.length
+                    ? "Ridge regression · validation error in percentage points"
+                    : "Waiting for sufficient patterns and validation"}
+              </small>
+              {r.predictions.map((v) => (
+                <div key={v.minutes} className="between">
+                  <b>+{v.minutes} min</b>
+                  <strong>{v.congestion}%</strong>
+                  <small>MAE {v.mae}</small>
+                </div>
+              ))}
+            </div>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
 function Traffic() {
   const s = useS(),
     a = summary(s.flows);
@@ -339,6 +395,8 @@ function Traffic() {
         displayed reading. Congestion measures speed loss against free flow. No
         measured vehicle count is available.
       </small>
+      <hr />
+      <Predictions />
       <hr />
       <small>Speed sample thresholds</small>
       {levels.map((v, i) => (
@@ -549,7 +607,7 @@ function roadSheet(s, r) {
         </button>
       </div>
       <hr />
-      <History road={r} />
+      {api ? <History road={r} /> : <Predictions road={r} />}
       <hr />
       <h3>Nearby incidents</h3>
       {!s.replay && near.length ? (

@@ -71,6 +71,10 @@ export const useS = create(() => ({
   incidentTime: 0,
   incidentWarning: "Waiting for an incident feed.",
   gpsKind: "",
+  sharing: false,
+  broadcasting: false,
+  learning: null,
+  learningError: false,
   flows: new Map(),
   closures: new Set(),
   incidents: [],
@@ -223,6 +227,8 @@ function alerts(flows) {
 export const isFresh = (t, ms = 300000) =>
   Number.isFinite(t) && Date.now() - t < ms && t <= Date.now() + 30000;
 const noTraffic = () => ({
+  learning: null,
+  learningError: false,
   flows: new Map(),
   closures: new Set(),
   incidents: [],
@@ -290,6 +296,12 @@ export function feedState(d) {
     flows,
     closures: closureIds(incidents),
     incidents,
+    sharing: !api && d.sharing === true,
+    learning:
+      current && Array.isArray(d.learning)
+        ? d.learning.filter((r) => flows.has(r.id))
+        : null,
+    learningError: !!d.learningError,
     source: flows.size ? provider : "No traffic feed",
     updated: flows.size ? d.timestamp : 0,
     incidentProvider,
@@ -367,6 +379,7 @@ export function startData() {
     if (s.updated && !isFresh(s.updated))
       set({
         updated: 0,
+        learning: null,
         flows: new Map(),
         source: "Unavailable",
         issue: "Speed observations expired.",
