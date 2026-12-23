@@ -10,7 +10,6 @@ import {
   toast,
   net,
   connect,
-  recorded,
   levels,
   colors,
   level,
@@ -49,7 +48,7 @@ async function request(path, signal) {
   if (!r.ok) throw Error();
   return r.json();
 }
-function useHistory(path) {
+function useHistory(path, updated = 0) {
   const [result, update] = useState(null);
   useEffect(() => {
     update(null);
@@ -63,7 +62,7 @@ function useHistory(path) {
         if (!c.signal.aborted) update({ error: true });
       });
     return () => c.abort();
-  }, [path]);
+  }, [path, updated]);
   return result;
 }
 export function History({ road }) {
@@ -74,7 +73,7 @@ export function History({ road }) {
     s.mode === "live" && api && road.id > 0
       ? "/history/" + road.id + "?hours=" + hours
       : null;
-  const data = useHistory(path),
+  const data = useHistory(path, s.updated),
     points = data?.samples || [],
     p = points[Math.min(idx, points.length - 1)],
     max = Math.max(
@@ -151,31 +150,39 @@ export function History({ road }) {
             </small>
             <b>{p.speed} km/h</b>
           </div>
+          {!s.replay && !data?.predictions?.length && (
+            <p>
+              Forecast unavailable. A validated model and recent observations
+              are required.
+            </p>
+          )}
           {tr && (
             <p>
               {tr.trend} · Peak congestion around {tr.peak} IST.{" "}
               {tr.anomaly ? "Unusual congestion detected." : ""}
             </p>
           )}
-          {!!data.predictions?.length && (
-            <>
-              <h3>Predicted congestion</h3>
-              <small>
-                Model estimates · mean absolute error in percentage points
-              </small>
-              {data.predictions.map((v) => (
-                <div key={v.minutes} className="color-key">
-                  +{v.minutes} min <b>{v.congestion}%</b>
-                  <small>MAE {v.mae}</small>
-                </div>
-              ))}
-            </>
-          )}
+          {!s.replay &&
+            !!data.predictions?.length &&
+            Date.now() - points.at(-1).ts < 300000 && (
+              <>
+                <h3>Predicted congestion</h3>
+                <small>
+                  Model estimates · mean absolute error in percentage points
+                </small>
+                {data.predictions.map((v) => (
+                  <div key={v.minutes} className="color-key">
+                    +{v.minutes} min <b>{v.congestion}%</b>
+                    <small>MAE {v.mae}</small>
+                  </div>
+                ))}
+              </>
+            )}
         </>
       ) : (
         <p>
           {!path
-            ? "History requires stored observations from a connected provider. Demo speeds are excluded."
+            ? "History requires stored observations from a connected provider."
             : !data
               ? "Loading observations…"
               : data.error
@@ -188,12 +195,11 @@ export function History({ road }) {
 }
 export function Playback() {
   const s = useS(),
-    demo = s.mode === "demo",
     [hours, setHours] = useState(1),
     [busy, wait] = useState(false),
     active = useRef(null);
-  const timeline = useHistory(!demo && api ? "/timeline?hours=" + hours : null);
-  const times = demo ? recorded.map((a) => a.time) : timeline?.times || [],
+  const timeline = useHistory(api ? "/timeline?hours=" + hours : null);
+  const times = timeline?.times || [],
     idx = s.replay ? times.indexOf(s.replay) : times.length - 1;
   useEffect(() => () => active.current?.abort(), []);
   async function seek(i) {
@@ -203,24 +209,27 @@ export function Playback() {
     const a = (active.current = new AbortController());
     wait(true);
     try {
-      const flows = demo
-        ? recorded.find((d) => d.time === time).flows
-        : new Map(
-            (await request("/snapshot?at=" + time, a.signal)).flows.map((f) => [
-              f.id,
-              f,
-            ]),
-          );
+      const flows = new Map(
+        (await request("/snapshot?at=" + time, a.signal)).flows.map((f) => [
+          f.id,
+          f,
+        ]),
+      );
       if (a.signal.aborted) return;
+      if (!flows.size) throw Error("Empty snapshot");
       set({
         flows,
         replay: time,
         updated: time,
         incidents: [],
+        issue: "",
+        incidentProvider: "",
+        incidentWarning: "Incident history unavailable.",
+        incidentTime: 0,
         gps: false,
         routes: [],
         ri: 0,
-        source: demo ? "Demo replay" : "Historical observations",
+        source: "Historical observations",
       });
     } catch {
       if (!a.signal.aborted) {
@@ -242,14 +251,8 @@ export function Playback() {
   }, [idx, busy, s.playing]);
   return (
     <Sheet title="Traffic replay">
-      <p>
-        {demo
-          ? "Replay the demo speeds recorded in this tab every 30 seconds."
-          : "Replay stored provider observations."}{" "}
-        Vehicles illustrate each snapshot. Individual positions are never
-        recorded.
-      </p>
-      {!demo && (
+      <p>Stored road observations only. No vehicle tracks are recorded. </p>{" "}
+      {
         <Windows
           hours={hours}
           setHours={(v) => {
@@ -257,7 +260,7 @@ export function Playback() {
             setHours(v);
           }}
         />
-      )}
+      }
       {times.length > 1 ? (
         <>
           <div className="between">
@@ -294,8 +297,8 @@ export function Playback() {
         </>
       ) : (
         <small>
-          {demo
-            ? "Waiting for a second snapshot. Keep the demo running for 30 seconds."
+          {!api
+            ? "Connect the history service to play stored observations."
             : timeline?.error
               ? "Replay unavailable."
               : "At least two stored observations are needed."}
@@ -307,7 +310,7 @@ export function Playback() {
           onClick={() => {
             active.current?.abort();
             wait(false);
-            connect(!demo);
+            connect();
           }}
         >
           <Clock />
@@ -385,6 +388,7 @@ export function Insights() {
     w = s.weather,
     ranking = useHistory(
       s.mode === "live" && api && !s.replay ? "/rankings" : null,
+      s.updated,
     ),
     seen = new Set(),
     rows = [];

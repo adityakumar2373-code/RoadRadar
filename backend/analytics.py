@@ -63,7 +63,11 @@ def train(road):
     if not db.history:
         raise ValueError("Observation retention is disabled.")
     rows = db.series(road, 24 * 30)
-    if len(rows) < 2016 or len({r["provider"] for r in rows}) != 1:
+    if (
+        len(rows) < 2016
+        or {r["provider"] for r in rows} not in ({"HERE"}, {"TomTom"})
+        or not 0 <= db.now() - rows[-1]["ts"] < 300000
+    ):
         return []
     df = frame(rows)
     if (
@@ -92,7 +96,7 @@ def train(road):
         score = float(mean_absolute_error(after.target, predicted))
         if score >= mean_absolute_error(after.target, after["load"]):
             continue
-        model.set_attr(
+        model.get_booster().set_attr(
             mae=str(round(score, 2)),
             trained=str(db.now()),
             provider=rows[-1]["provider"],
@@ -106,7 +110,12 @@ def train(road):
 
 
 def forecast(road, rows):
-    if not db.history or not rows or db.now() - rows[-1]["ts"] > 300000:
+    if (
+        not db.history
+        or not rows
+        or not 0 <= db.now() - rows[-1]["ts"] < 300000
+        or {r["provider"] for r in rows[-100:]} not in ({"HERE"}, {"TomTom"})
+    ):
         return []
     result = []
     for h in (15, 30, 60):

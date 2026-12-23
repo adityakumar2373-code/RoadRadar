@@ -7,7 +7,6 @@ COPY scripts/pwa.mjs scripts/pwa.mjs
 COPY public public
 COPY vite.config.js index.html ./
 ARG VITE_API_URL=/api
-ARG VITE_START_LIVE=false
 RUN npm run build
 FROM nginx:alpine AS web
 COPY nginx.conf /etc/nginx/conf.d/default.conf

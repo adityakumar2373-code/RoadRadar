@@ -46,7 +46,6 @@ import {
   level,
   colors,
   levels,
-  demoFlow,
   net,
 } from "./store.js";
 import { dist, clock, local, named, along, fmt, meters } from "./geo.js";
@@ -221,27 +220,19 @@ function Sources() {
   const s = useS();
   return (
     <Sheet right title="Data sources">
-      <div className="actions">
-        <button
-          className={s.mode === "demo" ? "selected" : ""}
-          onClick={() => connect(false)}
-        >
-          Demo traffic
-        </button>
-        <button
-          className={s.mode === "live" ? "selected" : ""}
-          onClick={() => connect(true)}
-        >
-          Live traffic
-        </button>
-      </div>
+      <h3>Observed traffic</h3>
       <p>
-        {s.mode === "demo"
-          ? "This map simulates speeds and incidents on real streets in Bhubaneswar. Simulated vehicles do not identify real people."
-          : s.issue ||
-            s.source +
-              " · Only matched road segments have speed observations. Uncoloured roads have no data. Vehicles are simulated unless you connect authorized GPS."}
+        {s.issue || s.source + " · " + s.flows.size + " covered road segments."}
       </p>
+      <p>{s.incidentWarning || "Incident reports · " + s.incidentProvider}</p>
+      <small>
+        Only roads with matching observations are coloured. Vehicles require
+        current GPS fixes. Weather and satellite imagery do not supply traffic.
+      </small>
+      <button className="primary" onClick={() => connect()}>
+        <RefreshCw />
+        {s.replay ? "Return to now" : "Reconnect"}
+      </button>
       <button className="link" onClick={() => panel("vehicles")}>
         Vehicle feed settings
       </button>
@@ -321,8 +312,9 @@ function Traffic() {
         ]}
       />
       <small>
-        Congestion measures average speed loss against free-flow speed. No
-        measured vehicle count is available.
+        Speed and congestion are averages for the covered segments only.
+        Congestion measures speed loss against free flow. No measured vehicle
+        count is available.
       </small>
       <hr />
       {levels.map((v, i) => (
@@ -457,14 +449,11 @@ function Report() {
   );
 }
 function roadSheet(s, r) {
-  const f =
-      s.flows.get(r.id) ||
-      (s.mode === "demo" && !s.replay && r.id > 0 && r.rank > 0
-        ? demoFlow(r, s.updated)
-        : null),
-    d = f?.speed
-      ? Math.max(0, Math.round(3.6 * r.length * (1 / f.speed - 1 / f.free)))
-      : null;
+  const f = s.flows.get(r.id),
+    d =
+      f?.speed && !f.closed
+        ? Math.max(0, Math.round(3.6 * r.length * (1 / f.speed - 1 / f.free)))
+        : null;
   const coord = along(r.path, r.length / 2).coord,
     near = s.incidents.filter((i) => dist(i.coord, coord) < 1100);
   return (
@@ -483,7 +472,10 @@ function roadSheet(s, r) {
       </div>
       <Metrics
         items={[
-          ["Current speed", f ? f.speed + " km/h" : "Unavailable"],
+          [
+            s.replay ? "Recorded speed" : "Current speed",
+            f ? f.speed + " km/h" : "Unavailable",
+          ],
           ["Free flow", f ? f.free + " km/h" : "Unavailable"],
           [
             r.tags.fragment ? "Mapped fragment" : "Segment length",
@@ -506,11 +498,7 @@ function roadSheet(s, r) {
           ],
           [
             "Confidence",
-            s.mode === "demo" && f
-              ? "Simulated"
-              : f?.confidence != null
-                ? Math.round(f.confidence * 100) + "%"
-                : "–",
+            f?.confidence != null ? Math.round(f.confidence * 100) + "%" : "–",
           ],
         ]}
       />
@@ -550,7 +538,10 @@ export function Sheets() {
   const s = useS(),
     p = s.panel,
     w = s.weather,
-    i = s.selected;
+    i =
+      p === "incident"
+        ? s.incidents.find((e) => e.id === s.selected?.id)
+        : s.selected;
   if (p === "layers") return <LayerPanel />;
   if (p === "settings") return <SettingsPanel />;
   if (p === "search")
@@ -704,9 +695,14 @@ export function Sheets() {
           <b>
             {s.replay
               ? "No incident replay"
-              : s.incidents.length + " in Bhubaneswar"}
+              : !s.incidentProvider && !s.incidents.length
+                ? "No confirmed reports available"
+                : s.incidents.length + " reports in Bhubaneswar"}
           </b>
-          <small>{s.source}</small>
+          <small>
+            {s.incidentProvider ||
+              (s.incidents.length ? "Community" : "Unavailable")}
+          </small>
         </div>
         <button
           className="primary"
@@ -754,6 +750,12 @@ export function Sheets() {
       </Sheet>
     );
   if (p === "incident") {
+    if (!i)
+      return (
+        <Sheet title="Incident" back="incidents">
+          <p>This report is no longer in the current feed.</p>
+        </Sheet>
+      );
     const I = incidentIcon(i.kind);
     return (
       <Sheet title={i.kind} back="incidents">
@@ -771,7 +773,10 @@ export function Sheets() {
           items={[
             ["Severity", i.severity],
             ["Delay", i.delay == null ? "Unknown" : i.delay + " min"],
-            ["Reported", i.time ? clock(i.time) + " IST" : "Unknown"],
+            [
+              i.source === "Community · verified" ? "Reported" : "Start time",
+              i.time ? clock(i.time) + " IST" : "Unknown",
+            ],
             ["Source", i.source],
           ]}
         />

@@ -44,6 +44,7 @@ import {
   candidates,
   drawModel,
   startGPS,
+  startDevice,
 } from "./vehicles.js";
 import { modes } from "./router.js";
 
@@ -91,25 +92,34 @@ function Car({ v }) {
       <div className="between">
         <b>{v.id}</b>
         <span className={"status-tag " + (v.authorized ? "live" : "")}>
-          {v.authorized ? "Authorized GPS" : "Simulated"}
+          {v.device ? "My GPS" : "Authorized GPS"}
         </span>
       </div>
       <Model v={v} />
       <div className="between">
-        <b>{r ? named(r) : "Road unknown"}</b>
-        <strong>{Math.round(v.speed)} km/h</strong>
+        <b>{r ? "Near " + named(r) : "Road unknown"}</b>
+        <strong>
+          {v.speed == null
+            ? "Speed unavailable"
+            : Math.round(v.speed) + " km/h"}
+        </strong>
       </div>
       <Metrics
         items={[
-          ["Direction", compass(v.angle)],
+          [
+            "Direction",
+            v.headingKnown === false ? "Unknown" : compass(v.angle),
+          ],
           ["Traffic", f ? levels[level(f)] : "Unknown"],
-          ["Position source", v.authorized ? "GPS feed" : "Simulation"],
+          ["Position source", v.device ? "This device" : "Fleet GPS"],
           ["Last updated", clock(v.timestamp || Date.now(), true)],
         ]}
       />
       <small>
         {s.source} ·{" "}
-        {v.authorized ? "Consented position" : "Representative vehicle"}
+        {v.device
+          ? "GPS accuracy ±" + Math.round(v.accuracy) + " m"
+          : "Consented GPS position"}
       </small>
       <button
         className="primary"
@@ -133,6 +143,7 @@ function Car({ v }) {
       <button
         className="link block"
         onClick={() => {
+          disconnect();
           panel();
           reset();
         }}
@@ -144,7 +155,7 @@ function Car({ v }) {
 }
 export function Fleet() {
   const s = useS(),
-    [gps, tab] = useState(s.gps),
+    [type, category] = useState(1),
     [token, change] = useState(""),
     [, tick] = useState(0);
   useEffect(() => {
@@ -155,105 +166,21 @@ export function Fleet() {
   const list = candidates().slice(0, 10);
   return (
     <Sheet title="Vehicles">
-      <div className="actions">
-        <button
-          className={!gps ? "selected" : ""}
-          onClick={() => {
-            disconnect();
-            tab(false);
-            change("");
-          }}
-        >
-          Simulation
+      <p>
+        Only current GPS positions appear on this map. Icons illustrate vehicle
+        categories. Locations expire after 30 seconds.
+      </p>
+      {s.replay ? (
+        <button className="primary" onClick={() => panel("replay")}>
+          Return to replay controls
         </button>
-        <button className={gps ? "selected" : ""} onClick={() => tab(true)}>
-          Live GPS
-        </button>
-      </div>
-      {gps ? (
+      ) : s.gps ? (
         <>
-          <p>
-            Only authorized, consenting vehicles can appear here. Simulated cars
-            stay on the map until a GPS session starts.
-          </p>
-          {api && s.mode !== "live" ? (
-            <button className="link" onClick={() => panel("sources")}>
-              Select Live traffic in Data sources
-            </button>
-          ) : api ? (
-            <>
-              {s.gps && (
-                <button
-                  className="link"
-                  onClick={() => {
-                    disconnect();
-                    tab(false);
-                  }}
-                >
-                  Disconnect GPS
-                </button>
-              )}
-              <input
-                type="password"
-                placeholder="Viewer token"
-                autoComplete="off"
-                value={token}
-                onChange={(e) => change(e.target.value)}
-              />
-              <button
-                className="primary"
-                disabled={!token}
-                onClick={() => {
-                  startGPS(token);
-                  change("");
-                }}
-              >
-                Connect GPS
-              </button>
-            </>
-          ) : (
-            <small>No authorized GPS service is configured.</small>
-          )}
-        </>
-      ) : (
-        <>
-          <p>
-            {s.mode === "demo"
-              ? "Simulated vehicles use demo traffic on real streets."
-              : "Simulated vehicles use observed speeds on matched roads."}{" "}
-            Each vehicle is a representation, never an individual GPS track.
-          </p>
-          <div className="actions">
-            <button onClick={() => set({ paused: !s.paused })}>
-              {s.paused ? <Play /> : <Pause />}
-              {s.paused ? "Resume" : "Pause"}
-            </button>
-            {[1, 2, 4].map((rate) => (
-              <button
-                key={rate}
-                className={s.rate === rate ? "selected" : ""}
-                onClick={() => set({ rate })}
-              >
-                {rate}×
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-      <hr />
-      <Toggle value={s.showCars} change={() => set({ showCars: !s.showCars })}>
-        Show vehicles
-      </Toggle>
-      {gps === s.gps && s.showCars && (
-        <>
-          <h3>In view · {s.carCount}</h3>
-          {!list.length && (
-            <small>
-              {s.gps
-                ? "Waiting for authorized positions."
-                : "Zoom into a coloured road in Bhubaneswar to see traffic."}
-            </small>
-          )}
+          <button className="primary" onClick={disconnect}>
+            Stop {s.gpsKind === "device" ? "my location" : "fleet GPS"}
+          </button>
+          <h3>Received · {candidates().length}</h3>
+          {!list.length && <small>Waiting for fresh GPS positions…</small>}
           {list.map((v) => (
             <button key={v.id} className="row" onClick={() => choose(v)}>
               <span className="symbol">
@@ -263,16 +190,70 @@ export function Fleet() {
                 <b>{categories[v.type]}</b>
                 <small>{v.id}</small>
               </div>
-              <b style={{ marginLeft: "auto" }}>{Math.round(v.speed)} km/h</b>
+              <b style={{ marginLeft: "auto" }}>
+                {v.speed == null
+                  ? "Speed unavailable"
+                  : Math.round(v.speed) + " km/h"}
+              </b>
               <ChevronRight />
             </button>
           ))}
+        </>
+      ) : (
+        <>
+          <h3>My device</h3>
+          <p>
+            Use your phone’s location as your vehicle position. RoadRadar does
+            not send this fix to the fleet API. Map and weather services can
+            receive the area in view. Set up before travel.
+          </p>
+          <label>
+            My vehicle type
+            <select value={type} onChange={(e) => category(+e.target.value)}>
+              {categories.map((name, i) => (
+                <option key={name} value={i}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="primary" onClick={() => startDevice(type)}>
+            <LocateFixed />
+            Use my GPS
+          </button>
+          <hr />
+          <h3>Authorized fleet</h3>
+          {api ? (
+            <>
+              <p>Connect vehicles whose operators have explicitly opted in.</p>
+              <input
+                type="password"
+                placeholder="Fleet viewer token"
+                value={token}
+                autoComplete="off"
+                onChange={(e) => change(e.target.value)}
+              />
+              <button
+                disabled={!token}
+                className="primary"
+                onClick={() => {
+                  startGPS(token);
+                  change("");
+                }}
+              >
+                Connect fleet
+              </button>
+            </>
+          ) : (
+            <small>
+              A separate fleet service is required for other vehicles.
+            </small>
+          )}
         </>
       )}
     </Sheet>
   );
 }
-
 function Saved() {
   const s = useS();
   const remove = (k, i) =>
@@ -385,7 +366,8 @@ export function Routes() {
   const fuel = { car: 14, motorcycle: 40, truck: 4, bus: 4 }[s.travel];
   const observed =
       !["walking", "bicycle"].includes(s.travel) &&
-      r?.ids?.some((i) => s.flows.has(i)),
+      r?.coverage > 0 &&
+      r.ids.some((i) => s.flows.has(i)),
     saved = s.saved.findIndex(
       (a) =>
         a.travel === s.travel &&
@@ -476,7 +458,12 @@ export function Routes() {
                   zone(),
                 ),
               ],
-              ["Traffic delay", observed ? minutes(r.delay) : "Unknown"],
+              [
+                observed && r.coverage < 0.9999
+                  ? "Covered delay only"
+                  : "Est. traffic delay",
+                observed ? minutes(r.delay) : "Unknown",
+              ],
               ["Tolls", r.toll ? "Toll section" : "Unknown"],
               [
                 "Est. fuel",
@@ -487,7 +474,10 @@ export function Routes() {
           <small>
             {r.provider} ·{" "}
             {observed
-              ? s.source + " on covered segments"
+              ? s.source +
+                " · observed speeds cover " +
+                (r.coverage * 100).toFixed(1) +
+                "% of distance. Remaining speeds are estimates"
               : "Estimated road speeds"}
             {fuel ? " · " + fuel + " km/L" : ""}. Check restrictions before
             travel.

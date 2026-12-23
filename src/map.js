@@ -155,31 +155,27 @@ async function blocks() {
     }),
   );
   if (n === seq)
-    map
-      .getSource("blocks")
-      ?.setData(
-        fc(
-          data
-            .flat()
-            .map(([path, h, k, base]) =>
-              feature(
-                [path],
-                {
-                  height: Math.max(
-                    h ||
-                      { apartments: 16, commercial: 13, office: 18, hotel: 18 }[
-                        k
-                      ] ||
-                      7,
-                    base + 1,
-                  ),
-                  base,
-                },
-                "Polygon",
+    map.getSource("blocks")?.setData(
+      fc(
+        data.flat().map(([path, h, k, base]) =>
+          feature(
+            [path],
+            {
+              height: Math.max(
+                h ||
+                  { apartments: 16, commercial: 13, office: 18, hotel: 18 }[
+                    k
+                  ] ||
+                  7,
+                base + 1,
               ),
-            ),
+              base,
+            },
+            "Polygon",
+          ),
         ),
-      );
+      ),
+    );
 }
 function refresh() {
   key = "";
@@ -381,15 +377,14 @@ export function init() {
     if (
       s.mode === "live" &&
       !s.replay &&
-      !s.issue &&
       s.flows !== p.flows &&
       s.routes[s.ri]?.ids?.some((id) => {
         const a = p.flows.get(id),
           b = s.flows.get(id);
         return (
-          a &&
-          b &&
-          (a.closed !== b.closed || Math.abs(a.speed - b.speed) > 0.25 * a.free)
+          a?.speed !== b?.speed ||
+          a?.closed !== b?.closed ||
+          a?.free !== b?.free
         );
       })
     )
@@ -498,6 +493,7 @@ export async function plan(auto = false) {
       get().replay !== requestTime
     )
       return;
+    if (get().flows !== flows && routes[0]?.ids) return plan(auto);
     set({ routes, ri: 0 });
     if (!routes.length)
       return toast(

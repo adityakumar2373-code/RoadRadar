@@ -1,3 +1,4 @@
+import { disconnect } from "./vehicles.js";
 import React, { useState, useMemo, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/inter/index.css";
@@ -133,13 +134,7 @@ function Header() {
             onClick={() => open("sources")}
           >
             <i />
-            {s.replay
-              ? "Replay"
-              : s.mode === "demo"
-                ? t("Demo")
-                : live
-                  ? "LIVE"
-                  : "Offline"}
+            {s.replay ? "Replay" : live ? "LIVE" : "Offline"}
           </button>
           <i className="divider" />
           <span className="time">{clock(now, false, zone())}</span>
@@ -483,7 +478,11 @@ function HUD() {
                 <span>
                   <TriangleAlert />
                   <span>
-                    <strong>{s.replay ? "–" : s.incidents.length}</strong>
+                    <strong>
+                      {s.replay || (!s.incidentProvider && !s.incidents.length)
+                        ? "–"
+                        : s.incidents.length}
+                    </strong>
                     <small>{t("Incidents")}</small>
                   </span>
                 </span>
@@ -603,12 +602,16 @@ function App() {
             </>
           )}
           <Header />
-          {s.showCars && (s.gps || (s.mode === "live" && s.flows.size > 0)) && (
+          {s.gps && (
             <button
               className="source-hint glass"
-              onClick={() => open("vehicles")}
+              onClick={() => {
+                disconnect();
+                panel();
+                toast("GPS disconnected.");
+              }}
             >
-              {s.gps ? "GPS mode · Authorized only" : "Simulated vehicles"}
+              {s.gpsKind === "device" ? "My GPS · Stop" : "Fleet GPS · Stop"}
             </button>
           )}
           <Controls />

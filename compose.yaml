@@ -40,8 +40,6 @@ services:
     build:
       context: .
       target: web
-      args:
-        VITE_START_LIVE: ${VITE_START_LIVE:-false}
     depends_on: [api]
     ports:
       - "127.0.0.1:8080:80"

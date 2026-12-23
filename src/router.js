@@ -129,6 +129,7 @@ export class Router {
         let meters = 0,
           seconds = 0,
           delay = 0,
+          covered = 0,
           toll = false;
         for (let p = t; p; p = p.prev) {
           path.push(p.v.coord);
@@ -140,7 +141,11 @@ export class Router {
           if (ids.at(-1) !== id) ids.push(id);
           meters += len;
           seconds += (len * 3.6) / current;
-          delay += len * 3.6 * (1 / current - 1 / normal);
+          const f = flows.get(id);
+          if (f?.speed > 0 && !["walking", "bicycle"].includes(m)) {
+            covered += len;
+            delay += Math.max(0, len * 3.6 * (1 / f.speed - 1 / f.free));
+          }
           toll = toll || r.tags.toll === "yes";
         }
         return {
@@ -151,7 +156,8 @@ export class Router {
           ids: ids.reverse(),
           meters,
           seconds,
-          delay,
+          delay: covered ? delay : null,
+          coverage: covered / meters,
           toll,
           provider: "OpenStreetMap",
         };
@@ -190,6 +196,8 @@ export class Router {
     if (!x || !y || x === y) return [];
     const choices = [];
     for (let k = 0; k < 4; k++) {
+      if (k === 2 && (!flows.size || m === "walking" || m === "bicycle"))
+        continue;
       if (k === 3 && choices.length > 2) break;
       const route = this.path(
         x,
@@ -200,6 +208,7 @@ export class Router {
         k === 3 ? new Set(choices[0]?.ids) : undefined,
       );
       if (!route) break;
+      if (k === 2 && route.coverage < 0.9999) continue;
       const same = choices.find((t) => t.ids.join() === route.ids.join());
       if (!same) choices.push(route);
       else if (k < 3) same.name += " · " + route.name;

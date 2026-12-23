@@ -97,23 +97,27 @@ function compact(g, car, w, l) {
     rect(w * j * 0.298 - w * 0.1, l * 0.37, w * 0.22, l * 0.073, 1, "#ff4f45");
 }
 let map,
-  cars = [],
   visible = [],
-  signals = [],
   gpsFixes = [],
   token = "",
   gpsTimer = 0;
+
 const picked = [];
-export function choose(car) {
-  if (car.id.startsWith("SIM-") || car.authorized) {
-    set({ vehicle: car, follow: false, street: false });
-    panel("vehicle");
-  }
-}
+let watcher = null,
+  session = 0;
+const current = (c) =>
+  c?.authorized === true &&
+  Number.isFinite(c.timestamp) &&
+  Date.now() - c.timestamp >= -5000 &&
+  Date.now() - c.timestamp < 30000;
 export function candidates() {
-  return get().gps
-    ? gpsFixes.filter((c) => Date.now() - c.timestamp < 30000)
-    : picked.map((i) => i.car);
+  return get().gps && !get().replay ? gpsFixes.filter(current) : [];
+}
+export function choose(car) {
+  if (!current(car) || !candidates().some((f) => f.id === car.id))
+    return toast("This GPS fix has expired.");
+  set({ vehicle: car, follow: false, street: false });
+  panel("vehicle");
 }
 export function hitCar(p) {
   if (!get().showCars) return false;
@@ -122,62 +126,155 @@ export function hitCar(p) {
   choose(hit.car);
   return true;
 }
-export function disconnect() {
+
+function clearFeed() {
+  session++;
   clearInterval(gpsTimer);
-  token = "";
+  if (watcher !== null) navigator.geolocation.clearWatch(watcher);
+  watcher = null;
   gpsTimer = 0;
   gpsFixes = [];
-  set({ gps: false, vehicle: null, follow: false, street: false });
+  visible = [];
+  map?.triggerRepaint?.();
+  picked.length = 0;
+  token = "";
+}
+export function disconnect() {
+  clearFeed();
+  set({
+    gps: false,
+    gpsKind: "",
+    vehicle: null,
+    carCount: 0,
+    follow: false,
+    street: false,
+  });
+  if (get().panel === "vehicle") panel("vehicles");
+}
+function fixRoad(c) {
+  if (c.accuracy > 50) return { ...c, road: 0 };
+  const near = net.nearest(c.coord, 20);
+  return { ...c, road: near.road?.id || 0 };
+}
+export function startDevice(type) {
+  if (get().replay) return toast("Return to now before using GPS.");
+  if (!map) return toast("Please wait for the map to load.");
+  if (!navigator.geolocation)
+    return toast("Location is unavailable in this browser.");
+  disconnect();
+  const run = session;
+  set({ gps: true, gpsKind: "device", showCars: true });
+  let first = true;
+  const fail = () => {
+    if (session !== run) return;
+    disconnect();
+    toast("No location fix. Check location permission and GPS reception.");
+  };
+  try {
+    watcher = navigator.geolocation.watchPosition(
+      ({ coords: c, timestamp }) => {
+        if (run !== session) return;
+        const point = fixRoad({
+          id: "My device",
+          type,
+          authorized: true,
+          device: true,
+          color: 0,
+          angle: Number.isFinite(c.heading) ? c.heading : 0,
+          headingKnown: Number.isFinite(c.heading),
+          speed:
+            Number.isFinite(c.speed) && c.speed >= 0 ? c.speed * 3.6 : null,
+          accuracy: c.accuracy,
+          coord: [c.longitude, c.latitude],
+          timestamp,
+        });
+        if (!current(point)) return;
+        gpsFixes = [point];
+        if (first) {
+          first = false;
+          map.flyTo({
+            center: point.coord,
+            zoom: 16.3,
+            pitch: 0,
+            duration: 650,
+          });
+          toast("Receiving this device’s location.");
+        }
+      },
+      fail,
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 25000 },
+    );
+  } catch {
+    fail();
+  }
 }
 export async function startGPS(access) {
-  if (get().replay || get().mode !== "live")
-    return toast("Select Live traffic in Data sources first.");
+  if (get().replay) return toast("Return to now before using GPS.");
   if (!api || !access)
-    return toast("An authorized GPS service and viewer token are required.");
+    return toast("A secure fleet API and viewer token are required.");
+  if (
+    !/^https:\/\//i.test(api) &&
+    !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(api) &&
+    !/^\/(?!\/)/.test(api)
+  )
+    return toast("Fleet access requires HTTPS.");
   disconnect();
+  const run = session;
   token = access;
-  set({ gps: true, showCars: true });
-  const poll = async () => {
-    const key = token;
+  set({ gps: true, gpsKind: "fleet", showCars: true });
+  async function poll() {
+    if (run !== session) return;
     try {
-      const response = await fetch(api + "/gps", {
-        headers: { Authorization: "Bearer " + key },
+      const res = await fetch(api + "/gps", {
+        headers: { Authorization: "Bearer " + token },
         cache: "no-store",
-        signal: AbortSignal.timeout(4000),
+        redirect: "error",
+        signal: AbortSignal.timeout(4500),
       });
-      if (!response.ok) throw Error();
-      const fixes = await response.json();
-      if (token !== key) return;
+      if (!res.ok) throw Error();
+      const fixes = await res.json();
+      if (run !== session) return;
       gpsFixes = fixes
-        .filter((c) => c.authorized && Date.now() - c.timestamp < 30000)
-        .map((c) => ({ ...c, road: net.nearest(c.coord, 15).road?.id || 0 }));
+        .filter(
+          (c) =>
+            current(c) &&
+            /^GPS-[a-f0-9]{12}$/.test(c.id) &&
+            Number.isInteger(c.type) &&
+            sizes[c.type] &&
+            Number.isFinite(c.speed) &&
+            c.speed >= 0 &&
+            Number.isFinite(c.angle) &&
+            Array.isArray(c.coord) &&
+            c.coord.length === 2 &&
+            c.coord.every(Number.isFinite) &&
+            Math.abs(c.coord[0]) <= 180 &&
+            Math.abs(c.coord[1]) <= 84 &&
+            c.speed <= 230 &&
+            c.angle >= 0 &&
+            c.angle < 360,
+        )
+        .map(fixRoad);
       if (!gpsTimer) gpsTimer = setInterval(poll, 5000);
     } catch {
-      if (token === key) {
-        clearInterval(gpsTimer);
-        gpsTimer = 0;
-        gpsFixes = [];
-        token = "";
-        set({ vehicle: null, follow: false });
+      if (run === session) {
+        disconnect();
         toast("GPS feed unavailable or access denied. No positions displayed.");
       }
     }
-  };
+  }
   await poll();
 }
 export function camera(street, follow = true) {
   const car = get().vehicle;
   if (!car) return;
   set({ showCars: true, street, follow: false });
-  map
-    .stop()
-    .flyTo({
-      center: car.coord,
-      zoom: street ? 19.6 : 18.35,
-      pitch: street ? 75 : 57,
-      bearing: car.angle,
-      duration: 760,
-    });
+  map.stop().flyTo({
+    center: car.coord,
+    zoom: street ? 19.6 : 18.35,
+    pitch: street ? 75 : 57,
+    bearing: car.angle,
+    duration: 760,
+  });
   setTimeout(() => {
     if (get().vehicle?.id === car.id) set({ follow, street });
   }, 805);
@@ -189,14 +286,8 @@ export function fleet(m, box) {
   canvas.style.cssText =
     "position:absolute;inset:0;pointer-events:none;width:100%;height:100%";
   document.querySelector("#map").append(canvas);
-  const worker = new Worker(new URL("./cars.worker.js", import.meta.url), {
-    type: "module",
-  });
-  let prev = new Map(),
-    last = 0,
-    lastFrame = 0,
+  let lastFrame = 0,
     lastSet = 0,
-    lastView = 0,
     missing = 0,
     cap = innerWidth < 720 ? 70 : 155,
     isNight = night();
@@ -227,33 +318,6 @@ export function fleet(m, box) {
       loading = false;
     }
   }
-  function send(full = false) {
-    const s = get();
-    worker.postMessage({
-      running: s.showCars && !s.gps && !document.hidden,
-      rate: s.rate,
-      paused: s.paused,
-      flows: full ? s.flows : undefined,
-      view: {
-        box: box(),
-        zoom: m.getZoom(),
-        center: m.getCenter().toArray(),
-        cap: s.quality === "High" ? 200 : s.quality === "Low" ? 45 : cap,
-        selected: s.vehicle?.id,
-      },
-    });
-    lastView = performance.now();
-  }
-  worker.postMessage({
-    roads: city.roads.filter((r) => r.rank >= 3),
-    objects: city.objects,
-  });
-  worker.onmessage = ({ data }) => {
-    prev = new Map(cars.map((c) => [c.id, c]));
-    cars = data.cars;
-    signals = data.signals;
-    last = performance.now();
-  };
   const resize = () => {
     const d = Math.min(2, devicePixelRatio);
     canvas.width = innerWidth * d;
@@ -261,38 +325,14 @@ export function fleet(m, box) {
     g.setTransform(d, 0, 0, d, 0, 0);
   };
   resize();
-  send(true);
+
   window.addEventListener("resize", resize);
   m.on("style.load", gpu);
-  m.on("moveend", () => {
-    if ((!get().follow && !get().preview) || performance.now() - lastView > 450)
-      send();
-    gpu();
-  });
-  document.addEventListener("visibilitychange", () => send());
+  m.on("moveend", gpu);
+  window.addEventListener("pagehide", disconnect);
   useS.subscribe((s, p) => {
-    const data = s.flows !== p.flows;
-    if (!s.gps && p.gps) {
-      clearInterval(gpsTimer);
-      token = "";
-      gpsTimer = 0;
-      gpsFixes = [];
-    }
-    if (s.mode !== p.mode || s.replay !== p.replay) {
-      cars = [];
-      prev.clear();
-      picked.length = 0;
-    }
-    if (
-      data ||
-      s.paused !== p.paused ||
-      s.rate !== p.rate ||
-      s.quality !== p.quality ||
-      s.showCars !== p.showCars ||
-      s.gps !== p.gps ||
-      s.vehicle?.id !== p.vehicle?.id
-    )
-      send(data);
+    if (!s.gps && p.gps) clearFeed();
+    if (s.gps && (!s.showCars || s.replay)) disconnect();
   });
   setInterval(() => {
     isNight = night();
@@ -317,31 +357,14 @@ export function fleet(m, box) {
     if (s.quality === "Auto" && z >= 16 && elapsed > 60 && elapsed < 300)
       cap = Math.max(42, cap - 2);
     lastFrame = time;
-    if (moving && time - lastView > 500) send();
-    const px = (512 * 2 ** z) / (360 * mx(s.center[1])),
-      u = Math.min(1, (time - last) / 67);
-    const list = s.gps
-      ? gpsFixes.filter((c) => Date.now() - c.timestamp < 30000)
-      : cars;
+    const px = (512 * 2 ** z) / (360 * mx(s.center[1]));
+    const list = candidates();
+    const hadCars = visible.length > 0;
     visible = [];
     picked.length = 0;
     g.clearRect(0, 0, innerWidth, innerHeight);
+    if (hadCars && ready.size && !list.length) m.triggerRepaint();
     if (z >= 16.4) {
-      if (!s.gps && s.showCars)
-        for (const [coord, red] of signals) {
-          const p = m.project(coord);
-          g.fillStyle = "#263245";
-          g.beginPath();
-          g.roundRect(p.x - 5, p.y - 19, 10, 20, 3);
-          g.fill();
-          for (let i = 0; i < 2; i++) {
-            g.beginPath();
-            g.arc(p.x, p.y - 14 + i * 9, 3, 0, Math.PI * 2);
-            g.fillStyle =
-              (red ? 0 : 1) === i ? (red ? "#ff4343" : "#28ec96") : "#667489";
-            g.fill();
-          }
-        }
       if (z > 17 || pitch > 30)
         for (const [kind, x, y] of city.objects) {
           if (kind === "traffic_signals") continue;
@@ -372,15 +395,7 @@ export function fleet(m, box) {
     let selected = null;
     if (s.showCars)
       for (const raw of list) {
-        if (!raw.authorized && !s.flows.has(raw.road)) continue;
-        const old = prev.get(raw.id),
-          car = old
-            ? {
-                ...raw,
-                coord: lerp(old.coord, raw.coord, u),
-                angle: old.angle + (raw.angle - old.angle) * u,
-              }
-            : raw;
+        const car = raw;
         const active = s.vehicle?.id === car.id;
         if (active) selected = car;
         const p = s.software
@@ -400,9 +415,10 @@ export function fleet(m, box) {
           a = car.angle - m.getBearing();
         if (
           !active &&
-          s.software &&
-          z >= 16.5 &&
-          visible.length >= (s.quality === "Low" ? 16 : moving ? 27 : 55)
+          (visible.length >= cap ||
+            (s.software &&
+              z >= 16.5 &&
+              visible.length >= (s.quality === "Low" ? 16 : moving ? 27 : 55)))
         )
           continue;
         if (
@@ -432,30 +448,19 @@ export function fleet(m, box) {
         g.beginPath();
         g.roundRect(-w / 2 + 1, -l / 2 + 2, w + 1, l + 1, 3);
         g.fill();
-        if (isNight && z >= 15) {
-          g.fillStyle = "#ffeab05e";
-          g.beginPath();
-          g.moveTo(-w * 0.4, -l / 2);
-          g.lineTo(-w, -l * 1.4);
-          g.lineTo(w, -l * 1.4);
-          g.lineTo(w * 0.4, -l / 2);
-          g.fill();
-        }
         if (z < 16.5) compact(g, car, w, l);
         g.restore();
         if (z >= 16.5 && !ready.has(car.type))
           drawModel(g, car, p.x, p.y, scale, a, pitch, isNight || s.dark);
-        if (z >= 16.5 && (car.braking || isNight)) {
-          g.save();
-          g.translate(p.x, p.y);
-          g.rotate(a * rad);
-          g.fillStyle = car.braking ? "#ff2222" : "#cc4242";
-          for (const j of [-1, 1]) g.fillRect(j * w * 0.3 - 1, l * 0.42, 3, 2);
-          g.restore();
-        }
       }
     if (ready.size && z >= 16.5) m.triggerRepaint();
-    if (selected && s.follow && !m.isMoving()) {
+    if (
+      selected &&
+      s.follow &&
+      !m.isMoving() &&
+      (dist(m.getCenter().toArray(), selected.coord) > 0.5 ||
+        Math.abs(((selected.angle - m.getBearing() + 540) % 360) - 180) > 0.5)
+    ) {
       const b = m.getBearing(),
         heading =
           b +
@@ -469,7 +474,7 @@ export function fleet(m, box) {
     if (time - lastSet > 250) {
       lastSet = time;
       if (s.vehicle && !selected) {
-        if (++missing > 9) {
+        if (++missing >= 1) {
           panel();
           toast("Vehicle left coverage. Tracking stopped.");
           missing = 0;

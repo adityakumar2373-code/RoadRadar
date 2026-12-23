@@ -2,7 +2,7 @@
 
 import asyncio, os, secrets, json, logging, hmac, hashlib, uuid, math
 from typing import Literal, Annotated
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import StreamingResponse, JSONResponse
@@ -59,6 +59,32 @@ async def refresh_loop():
         await asyncio.sleep(5 if cache else interval)
 
 
+async def training_loop():
+    """Opt-in, bounded CPU work. Run in one collector process only."""
+    roads = list(
+        dict.fromkeys(
+            int(i.strip())
+            for i in os.getenv("TRAIN_ROADS", "").split(",")
+            if i.strip().isdigit()
+        )
+    )[:10]
+    while db.history and roads:
+        for road in roads:
+            try:
+                result = await asyncio.to_thread(analytics.train, road)
+                log.info(
+                    "Training check for OSM way %s accepted %s models",
+                    road,
+                    len(result),
+                )
+            except ImportError:
+                log.error("Install backend/ml-requirements.txt to enable training.")
+                return
+            except Exception:
+                log.error("Training failed for OSM way %s.", road)
+        await asyncio.sleep(86400)
+
+
 @asynccontextmanager
 async def lifespan(app):
     global cache, snapshot
@@ -68,12 +94,13 @@ async def lifespan(app):
         await cache.ping()
     snapshot = empty("Waiting for traffic provider.")
     task = asyncio.create_task(refresh_loop())
+    trainer = asyncio.create_task(training_loop())
     try:
         yield
     finally:
         task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        trainer.cancel()
+        await asyncio.gather(task, trainer, return_exceptions=True)
         if cache:
             await cache.aclose()
         gps.clear()
@@ -146,7 +173,17 @@ def health():
 def current():
     d = snapshot.copy()
     if not d or now() - d.get("timestamp", 0) > 300000:
-        d = empty(d.get("issue") or "Expired observations.")
+        d.update(flows=[], timestamp=0, issue=d.get("issue") or "Expired observations.")
+    if now() - d.get("incidentTime", 0) >= 300000:
+        d.update(
+            incidents=[],
+            incidentProvider="",
+            incidentWarning=d.get("incidentWarning") or "No current incident feed.",
+        )
+    else:
+        d["incidents"] = [
+            i for i in d.get("incidents", []) if not i.get("end") or i["end"] > now()
+        ]
     verified = db.query(
         "SELECT id,ts,lon,lat,kind,public_note,severity FROM reports WHERE status='verified' AND ts>=:cut ORDER BY ts DESC LIMIT 200",
         cut=now() - 21600000,
@@ -178,7 +215,13 @@ async def stream(request: Request):
         last = None
         while not await request.is_disconnected():
             d = await asyncio.to_thread(current)
-            key = (d["timestamp"], d.get("issue"), [i["id"] for i in d["incidents"]])
+            key = (
+                d["timestamp"],
+                d.get("issue"),
+                d.get("incidentTime"),
+                d.get("incidentWarning"),
+                [i["id"] for i in d["incidents"]],
+            )
             if key != last:
                 yield "data: " + json.dumps(d, separators=(",", ":")) + "\n\n"
             else:

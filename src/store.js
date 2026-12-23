@@ -64,8 +64,10 @@ export const useS = create(() => ({
   saved: read("saved", []),
   alerts: read("alerts", []),
   drafts: read("drafts", []),
-  mode: "demo",
-  source: "RoadRadar demo",
+  mode: "live",
+  source: "No traffic feed",
+  incidentWarning: "Waiting for an incident feed.",
+  gpsKind: "",
   flows: new Map(),
   incidents: [],
   updated: 0,
@@ -160,138 +162,21 @@ export function level(f) {
             ? 3
             : 4;
 }
-const events = [
-  [
-    "Accident",
-    "Jayadev Vihar flyover",
-    85.82405,
-    20.29538,
-    "High",
-    14,
-    "Two vehicles involved. One lane is obstructed.",
-  ],
-  [
-    "Construction",
-    "Rasulgarh Square",
-    85.86,
-    20.2952,
-    "Moderate",
-    9,
-    "Road repairs near the junction. Allow extra time.",
-  ],
-  [
-    "Traffic jam",
-    "Rajmahal Square",
-    85.83883,
-    20.2648,
-    "High",
-    12,
-    "Traffic is queuing on the approach to the flyover.",
-  ],
-  [
-    "Construction",
-    "Fire Station Square",
-    85.7993,
-    20.2797,
-    "Moderate",
-    6,
-    "Maintenance in the left lane.",
-  ],
-  [
-    "Breakdown",
-    "Satya Nagar",
-    85.85044,
-    20.2764,
-    "Moderate",
-    7,
-    "A stalled car is slowing traffic at the junction.",
-  ],
-  [
-    "Road closure",
-    "Patia",
-    85.8261,
-    20.349,
-    "High",
-    22,
-    "Temporary closure for resurfacing. Use another route.",
-  ],
-  [
-    "Waterlogging",
-    "Old Town",
-    85.831,
-    20.237,
-    "Moderate",
-    11,
-    "Standing water along the kerb.",
-  ],
-  [
-    "Diversion",
-    "Chandrasekharpur",
-    85.8224,
-    20.321,
-    "Low",
-    4,
-    "Short diversion at the junction.",
-  ],
-  [
-    "Public event",
-    "Khandagiri",
-    85.786,
-    20.259,
-    "Low",
-    5,
-    "Expect pedestrian traffic near the entrance.",
-  ],
+export const types = [
+  "Accident",
+  "Construction",
+  "Traffic jam",
+  "Breakdown",
+  "Road closure",
+  "Waterlogging",
+  "Diversion",
+  "Public event",
+  "Weather",
 ];
-const hotspots = [
-  [85.824, 20.2954, 680, 0.79],
-  [85.8341, 20.297, 420, 0.45],
-  [85.854, 20.295, 670, 0.64],
-  [85.8401, 20.273, 1050, 0.62],
-  [85.839, 20.265, 460, 0.8],
-  [85.828, 20.26, 600, 0.48],
-  [85.811, 20.288, 690, 0.5],
-  [85.8183, 20.275, 570, 0.74],
-  [85.791, 20.268, 620, 0.58],
-  [85.862, 20.283, 520, 0.6],
-  [85.8335, 20.287, 750, 0.4],
-  [85.826, 20.352, 700, 0.8],
-  [85.847, 20.253, 750, 0.47],
-  [85.812, 20.32, 800, 0.55],
-];
-export const types = [...new Set([...events.map((e) => e[0]), "Weather"])];
-let demoItems,
-  closure = 0,
+let revision = 0,
+  lastAlert = 0,
   stream,
-  revision = 0,
-  lastAlert = 0;
-export const recorded = [];
-export function demoFlow(r, time) {
-  const [x, y] = along(r.path, r.length * 0.5).coord;
-  let pressure = 0;
-  for (const [a, b, radius, p] of hotspots) {
-    const d = ((x - a) * 104000) ** 2 + ((y - b) * 111000) ** 2;
-    if (d < radius * radius * 7)
-      pressure = Math.max(
-        pressure,
-        p * Math.exp(-d / (radius * radius * 1.55)),
-      );
-  }
-  const k =
-    Math.sin((x + y) * 411 + Math.sin(time / 340000) * 0.4) * 0.066 +
-    Math.cos(x * 203 - y * 135 + time / 480000) * 0.085;
-  const free = r.limit || [12, 20, 30, 38, 48, 55, 72][r.rank],
-    closed = r.id === closure,
-    load = clamp(0.147 + k + pressure - (r.rank < 3 ? 0.13 : 0), 0.03, 0.94);
-  return {
-    id: r.id,
-    free,
-    closed,
-    speed: closed ? 0 : Math.round(free * (1 - load)),
-    confidence: 0,
-    timestamp: time,
-  };
-}
+  refreshTimer;
 export function summary(flows) {
   let sum = 0,
     speed = 0,
@@ -308,23 +193,6 @@ export function summary(flows) {
     dense: Math.round((100 * slow) / (n || 1)),
     n,
   };
-}
-function demo() {
-  const updated = Date.now(),
-    flows = new Map();
-  for (const r of city.roads)
-    if (r.rank >= 3) flows.set(r.id, demoFlow(r, updated));
-  recorded.push({ time: updated, flows });
-  if (recorded.length > 120) recorded.shift();
-  set({
-    mode: "demo",
-    flows,
-    incidents: demoItems,
-    updated,
-    source: "RoadRadar demo",
-    incidentWarning: "",
-    issue: "",
-  });
 }
 function alerts(flows) {
   if (Date.now() - lastAlert < 300000) return;
@@ -347,117 +215,151 @@ function alerts(flows) {
     break;
   }
 }
-export async function connect(live) {
+
+export const isFresh = (t, ms = 300000) =>
+  Number.isFinite(t) && Date.now() - t < ms && t <= Date.now() + 30000;
+const noTraffic = () => ({
+  flows: new Map(),
+  incidents: [],
+  updated: 0,
+  source: "Unavailable",
+  incidentWarning: "Incident feed unavailable.",
+  incidentProvider: "",
+  incidentTime: 0,
+});
+export function feedState(d) {
+  const current = isFresh(d.timestamp);
+  const provider = ["TomTom", "HERE"].includes(d.provider) ? d.provider : null;
+  const flows = new Map();
+  if (current && provider && !d.issue)
+    for (const f of d.flows || []) {
+      if (
+        net.byId.has(f.id) &&
+        isFresh(f.timestamp) &&
+        Number.isFinite(f.speed) &&
+        f.speed >= 0 &&
+        f.speed < 250 &&
+        Number.isFinite(f.free) &&
+        f.free > 0 &&
+        f.free < 250
+      ) {
+        flows.set(f.id, { ...f, speed: f.closed ? 0 : f.speed });
+      }
+    }
+  const incidentTime = d.incidentTime ?? d.timestamp;
+  const incidentProvider =
+    isFresh(incidentTime) && ["TomTom", "HERE"].includes(d.incidentProvider)
+      ? d.incidentProvider
+      : "";
+  const incidents = (d.incidents || []).filter(
+    (i) =>
+      Array.isArray(i.coord) &&
+      i.coord.length === 2 &&
+      i.coord.every(Number.isFinite) &&
+      ((i.source === "Community · verified" && isFresh(i.time, 21600000)) ||
+        (incidentProvider &&
+          i.source === incidentProvider &&
+          (!i.end || i.end > Date.now()))),
+  );
+  return {
+    flows,
+    incidents,
+    source: flows.size ? provider : "No traffic feed",
+    updated: flows.size ? d.timestamp : 0,
+    incidentProvider,
+    incidentTime,
+    incidentWarning: incidentProvider
+      ? ""
+      : d.incidentWarning || "Incident coverage unavailable.",
+    issue: flows.size
+      ? ""
+      : d.issue ||
+        (!current
+          ? "Observations expired."
+          : "No matched roads with fresh speeds."),
+  };
+}
+export async function connect() {
   const rev = ++revision;
   stream?.close();
+  clearTimeout(refreshTimer);
   set({
+    ...noTraffic(),
     replay: null,
     playing: false,
-    gps: false,
-    vehicle: null,
-    follow: false,
     preview: false,
     routes: [],
     ri: 0,
+    issue: "Connecting to traffic service…",
   });
-  if (!live) return demo();
-  const empty = {
-    flows: new Map(),
-    incidents: [],
-    updated: 0,
-    source: "No traffic feed",
-    incidentWarning: "",
-  };
-  set({
-    ...empty,
-    mode: "live",
-    issue: api
-      ? "Connecting…"
-      : "No provider configured. Connect the API service to see observed traffic.",
-  });
-  if (!api) return;
-  function receive(d) {
+  const receive = (d) => {
     if (revision !== rev || get().replay) return;
-    if (!d.timestamp || Date.now() - d.timestamp > 300000 || d.issue)
-      return set({
-        ...empty,
-        incidents: (d.incidents || []).filter(
-          (i) =>
-            i.source === "Community · verified" &&
-            Date.now() - i.time < 21600000,
-        ),
-        issue: d.issue || "Observations expired.",
+    const update = feedState(d);
+    set(update);
+    alerts(update.flows);
+  };
+  async function refresh() {
+    try {
+      const r = await fetch((api || "/api") + "/traffic", {
+        signal: AbortSignal.timeout(30000),
+        cache: "no-store",
       });
-    const flows = new Map(
-      d.flows
-        .filter(
-          (f) =>
-            f.free > 0 &&
-            f.speed >= 0 &&
-            Date.now() - f.timestamp < 300000 &&
-            f.timestamp <= Date.now() + 30000 &&
-            net.byId.has(f.id),
-        )
-        .map((f) => [f.id, f]),
-    );
-    set({
-      source: d.provider,
-      incidentWarning: d.incidentWarning || "",
-      flows,
-      updated: d.timestamp,
-      incidents: d.incidents,
-      issue: flows.size ? "" : "No flow observations available.",
-    });
-    alerts(flows);
+      if (!r.ok || !r.headers.get("content-type")?.includes("application/json"))
+        throw Error();
+      receive(await r.json());
+    } catch {
+      if (rev === revision && !get().replay)
+        set({
+          ...noTraffic(),
+          issue: "Traffic service unavailable. Check the API configuration.",
+        });
+    }
+    if (!api && rev === revision && typeof window !== "undefined")
+      refreshTimer = setTimeout(refresh, 120000);
   }
-  try {
-    const r = await fetch(api + "/traffic", {
-      signal: AbortSignal.timeout(16000),
-    });
-    if (!r.ok) throw Error();
-    receive(await r.json());
-  } catch {
-    if (rev === revision)
-      set({ ...empty, issue: "Traffic service unavailable." });
-  }
-  if (rev !== revision) return;
+  await refresh();
+  if (!api || rev !== revision) return;
   stream = new EventSource(api + "/stream");
-  stream.onmessage = (e) => receive(JSON.parse(e.data));
+  stream.onmessage = (e) => {
+    try {
+      receive(JSON.parse(e.data));
+    } catch {
+      if (rev === revision && !get().replay)
+        set({ ...noTraffic(), issue: "Invalid provider response." });
+    }
+  };
   stream.onerror = () => {
-    if (revision === rev && !get().replay)
-      set({ ...empty, issue: "Feed interrupted. Reconnecting…" });
+    if (rev === revision && !get().replay)
+      set({ ...noTraffic(), issue: "Feed interrupted. Reconnecting…" });
   };
 }
 export function startData() {
-  demoItems = events.map(([kind, name, x, y, severity, delay, detail], i) => {
-    const hit = net.nearest([x, y], 600, 3);
-    if (kind === "Road closure") closure = hit.road?.id;
-    return {
-      kind,
-      name,
-      coord: hit.coord,
-      severity,
-      delay,
-      detail,
-      id: "demo-" + i,
-      time: Date.now() - (5 + i * 4) * 60000,
-      source: "Demo scenario",
-    };
-  });
-  connect(import.meta.env?.VITE_START_LIVE === "true");
-  setInterval(() => {
-    daylight();
+  connect();
+  const expire = () => {
     const s = get();
     if (s.replay) return;
-    if (s.mode === "demo" && !s.paused) demo();
-    if (s.mode === "live" && s.updated && Date.now() - s.updated > 300000)
+    if (s.updated && !isFresh(s.updated))
       set({
-        issue: "Observations expired.",
-        flows: new Map(),
-        incidents: [],
         updated: 0,
+        flows: new Map(),
+        source: "Unavailable",
+        issue: "Speed observations expired.",
       });
-  }, 30000);
+    if (s.incidentProvider && !isFresh(s.incidentTime))
+      set({
+        incidentProvider: "",
+        incidentWarning: "Incident coverage expired.",
+      });
+    const incidents = s.incidents.filter((i) =>
+      i.source === "Community · verified"
+        ? isFresh(i.time, 21600000)
+        : isFresh(s.incidentTime) && (!i.end || i.end > Date.now()),
+    );
+    if (incidents.length !== s.incidents.length) set({ incidents });
+  };
+  setInterval(expire, 5000);
+  document.addEventListener("visibilitychange", expire);
+  setInterval(daylight, 30000);
   weather();
   setInterval(() => weather(true), 600000);
 }

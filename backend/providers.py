@@ -5,7 +5,15 @@ from datetime import datetime
 import os, gzip, json, math, asyncio
 import httpx
 from shapely import LineString, Point, STRtree
-from .db import base, now
+from pathlib import Path
+import time
+
+base = Path(__file__).resolve().parent
+
+
+def now():
+    return time.time_ns() // 1_000_000
+
 
 bbox = "85.74,20.183,85.927,20.388"
 
@@ -80,16 +88,20 @@ async def here(client, key):
     if not stamp or not -30000 < now() - stamp < 300000:
         raise ValueError("Expired observations")
     best = {}
-    for row in data.get("results", []):
+    for row in data["results"]:
         cur = row.get("currentFlow", {})
-        if "speed" not in cur or "freeFlow" not in cur:
+        closed = cur.get("traversability") == "closed"
+        if (
+            (not closed and cur.get("speed") is None)
+            or not cur.get("freeFlow")
+            or cur.get("confidence") == 0
+        ):
             continue
-        for part in row["location"].get("shape", {}).get("links", []):
-            path = [(p["lng"], p["lat"]) for p in part.get("points", [])]
+        for path in paths(row):
             for id, error in matches(path):
                 f = flow(
                     id,
-                    cur["speed"] * 3.6,
+                    0 if closed else cur["speed"] * 3.6,
                     cur["freeFlow"] * 3.6,
                     cur.get("traversability") == "closed",
                     cur.get("confidence"),
@@ -116,7 +128,7 @@ async def probe(client, key, id, stamp):
         return None
     return flow(
         id,
-        d["currentSpeed"],
+        0 if d.get("roadClosure") else d["currentSpeed"],
         d["freeFlowSpeed"],
         d.get("roadClosure", False),
         d.get("confidence"),
@@ -137,7 +149,7 @@ async def incidents(client, key):
         ),
     )
     result = []
-    for obj in r.raise_for_status().json().get("incidents", []):
+    for obj in r.raise_for_status().json()["incidents"]:
         p = obj["properties"]
         g = obj["geometry"]
         start = ms(p.get("startTime"))
@@ -173,6 +185,7 @@ async def incidents(client, key):
                     p.get("magnitudeOfDelay"), "Unknown"
                 ),
                 time=start,
+                end=end,
                 source="TomTom",
                 delay=round(delay / 60) if delay is not None and delay >= 0 else None,
             )
@@ -180,38 +193,128 @@ async def incidents(client, key):
     return result
 
 
+def paths(row):
+    line = []
+    for part in row.get("location", {}).get("shape", {}).get("links", []):
+        coords = [(p["lng"], p["lat"]) for p in part.get("points", [])]
+        if not coords:
+            continue
+        if line and line[-1] != coords[0]:
+            yield line
+            line = []
+        line.extend(coords[1:] if line else coords)
+    if line:
+        yield line
+
+
+async def here_incidents(client, key):
+    params = {"apiKey": key, "in": "bbox:" + bbox, "locationReferencing": "shape"}
+    res = await client.get(
+        "https://data.traffic.hereapi.com/v7/incidents", params=params
+    )
+    data = res.raise_for_status().json()
+    stamp = ms(data.get("sourceUpdated"))
+    if not stamp or not -30000 < now() - stamp < 300000:
+        raise ValueError("Expired incidents")
+    kinds = {
+        "accident": "Accident",
+        "construction": "Construction",
+        "roadClosure": "Road closure",
+        "congestion": "Traffic jam",
+        "disabledVehicle": "Breakdown",
+        "weather": "Weather",
+        "plannedEvent": "Public event",
+        "detour": "Diversion",
+    }
+    events = []
+    for row in data["results"]:
+        props = row["incidentDetails"]
+        kind = (
+            "Road closure"
+            if props.get("roadClosed") is True
+            else kinds.get(props.get("type"))
+        )
+        path = next(paths(row), [])
+        start, end = ms(props.get("startTime")), ms(props.get("endTime"))
+        if not path or not kind or (start and start > now()) or (end and end <= now()):
+            continue
+        desc = props.get("description") or {}
+        events.append(
+            dict(
+                id="here-" + str(props["id"]),
+                kind=kind,
+                name=row["location"].get("description") or kind,
+                coord=list(path[0]),
+                detail=desc.get("value", "") if isinstance(desc, dict) else str(desc),
+                severity={
+                    "critical": "High",
+                    "major": "High",
+                    "minor": "Moderate",
+                    "lowImpact": "Low",
+                }.get(props.get("criticality"), "Unknown"),
+                time=start,
+                end=end,
+                source="HERE",
+                delay=None,
+            )
+        )
+    return stamp, events
+
+
+async def get_flows(client, hk, tt):
+    if hk:
+        return await here(client, hk)
+    ids = list(
+        dict.fromkeys(
+            int(i)
+            for i in os.getenv(
+                "TOMTOM_ROADS", "218526247,218526245,279088748,300173739"
+            ).split(",")
+            if i.strip()
+        )
+    )[:12]
+    stamp = now()
+    rows = await asyncio.gather(
+        *(probe(client, tt, i, stamp) for i in ids), return_exceptions=True
+    )
+    if not rows or all(isinstance(row, Exception) for row in rows):
+        raise ValueError("No probe responses")
+    return stamp, [f for f in rows if isinstance(f, dict)]
+
+
+async def get_incidents(client, hk, tt):
+    if tt:
+        return now(), await incidents(client, tt)
+    return await here_incidents(client, hk)
+
+
 async def refresh():
     tt = os.getenv("TOMTOM_API_KEY")
     hk = os.getenv("HERE_API_KEY")
     d = dict(
         provider="HERE" if hk else "TomTom" if tt else "No provider",
-        timestamp=now(),
+        timestamp=0,
         flows=[],
         incidents=[],
     )
     if not hk and not tt:
-        return {**d, "issue": "No provider configured."}
+        return {**d, "issue": "Traffic provider not configured."}
     async with httpx.AsyncClient(timeout=9) as client:
-        if tt:
-            try:
-                d["incidents"] = await incidents(client, tt)
-            except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
-                d["incidentWarning"] = "TomTom incidents unavailable."
-        if hk:
-            d["timestamp"], d["flows"] = await here(client, hk)
-        else:
-            ids = list(
-                dict.fromkeys(
-                    int(i)
-                    for i in os.getenv(
-                        "TOMTOM_ROADS", "218526247,218526245,279088748,300173739"
-                    ).split(",")
-                    if i.strip()
-                )
-            )[:12]
-            rows = await asyncio.gather(
-                *(probe(client, tt, i, d["timestamp"]) for i in ids),
-                return_exceptions=True,
-            )
-            d["flows"] = [f for f in rows if isinstance(f, dict)]
-        return d
+        speeds, events = await asyncio.gather(
+            get_flows(client, hk, tt),
+            get_incidents(client, hk, tt),
+            return_exceptions=True,
+        )
+    if isinstance(speeds, Exception):
+        d["issue"] = (
+            d["provider"] + " traffic unavailable. Check access, freshness and quota."
+        )
+    else:
+        d["timestamp"], d["flows"] = speeds
+    source = "TomTom" if tt else "HERE"
+    if isinstance(events, Exception):
+        d["incidentWarning"] = source + " incidents unavailable."
+    else:
+        d["incidentProvider"] = source
+        d["incidentTime"], d["incidents"] = events
+    return d

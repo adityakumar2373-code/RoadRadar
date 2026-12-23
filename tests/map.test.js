@@ -13,8 +13,15 @@ const bindings = await import("../src/store.js");
 await bindings.initCity();
 const { city, net, level, get, set, connect } = await import("../src/store.js");
 const { style } = await import("../src/style.js");
-await connect(false);
-const flows = get().flows,
+// Local fixtures for routing and legacy simulation unit tests only.
+const flows = new Map(
+    city.roads
+      .filter((r) => r.rank >= 3)
+      .map((r) => [
+        r.id,
+        { id: r.id, free: 45, speed: 25, closed: false, timestamp: Date.now() },
+      ]),
+  ),
   router = new Router(city.roads);
 test("local extract, geocoding and road index", () => {
   assert.ok(city.roads.length > 20000 && city.blocks.length > 150);
@@ -113,8 +120,34 @@ test("MapLibre accepts every local and global style", () => {
     }
 });
 test("live mode cannot reuse simulated speeds without an API", async () => {
-  await connect(true);
+  await connect();
   assert.equal(get().flows.size, 0);
   assert.equal(get().incidents.length, 0);
   assert.ok(get().issue);
+});
+test("source and freshness gates are independent for incidents and speeds", () => {
+  const timestamp = Date.now(),
+    id = city.roads[0].id;
+  const feed = {
+    provider: "HERE",
+    timestamp,
+    flows: [{ id, free: 55, speed: 25, timestamp }],
+    incidentProvider: "HERE",
+    incidentTime: timestamp,
+    incidents: [{ source: "HERE", coord: HOME, kind: "Accident" }],
+  };
+  assert.equal(bindings.feedState(feed).flows.get(id).speed, 25);
+  assert.equal(bindings.feedState({ ...feed, provider: "Demo" }).flows.size, 0);
+  const old = bindings.feedState({ ...feed, timestamp: timestamp - 310000 });
+  assert.equal(old.flows.size, 0);
+  assert.equal(old.incidents.length, 1);
+  assert.equal(
+    bindings.feedState({ ...feed, incidentTime: 0 }).incidents.length,
+    0,
+  );
+  assert.equal(
+    bindings.feedState({ ...feed, flows: [{ ...feed.flows[0], speed: null }] })
+      .flows.size,
+    0,
+  );
 });
