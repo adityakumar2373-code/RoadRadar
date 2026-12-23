@@ -1,0 +1,120 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
+import { HOME, search, landmarks, dist, road } from "../src/geo.js";
+import { Router, modes } from "../src/router.js";
+import { Simulation } from "../src/sim.js";
+import { categories } from "../src/models.js";
+globalThis.location = { hash: "", origin: "http://localhost" };
+globalThis.innerWidth = 1280;
+globalThis.fetch = async (url) => new Response(readFileSync("public" + url));
+const bindings = await import("../src/store.js");
+await bindings.initCity();
+const { city, net, level, get, set, connect } = await import("../src/store.js");
+const { style } = await import("../src/style.js");
+await connect(false);
+const flows = get().flows,
+  router = new Router(city.roads);
+test("local extract, geocoding and road index", () => {
+  assert.ok(city.roads.length > 20000 && city.blocks.length > 150);
+  assert.equal(search("kiit university", city)[0].name, "KIIT University");
+  assert.ok(search("NH 16", city).length);
+  assert.deepEqual(search("20.282, 85.837", city)[0].coord, HOME);
+  assert.ok(net.nearest(HOME, 500).road);
+  assert.ok(flows.size > 100);
+});
+test("speed bands, including closures", () => {
+  assert.deepEqual(
+    [95, 62, 48, 35, 8, 0].map((speed) =>
+      level({ free: 100, speed, closed: !speed }),
+    ),
+    [0, 1, 2, 3, 4, 5],
+  );
+});
+for (const mode of modes)
+  test("KIIT to airport · " + mode, () => {
+    const r = router.routes(
+      landmarks[3].coord,
+      landmarks[1].coord,
+      mode,
+      flows,
+    );
+    assert.ok(r.length > 0);
+    assert.ok(r[0].meters > 10500 && r[0].meters < 24000 && r[0].seconds > 0);
+    assert.ok(r[0].ids.every((id) => !flows.get(id)?.closed));
+    assert.ok(new Set(r.map((x) => x.ids.join())).size === r.length);
+  });
+test("one-way and closure checks", () => {
+  const A = HOME,
+    B = [85.84, 20.28],
+    r = road([1, "primary", "Road", "", true, 1, 50, {}, [A, B]]),
+    route = new Router([r]);
+  assert.equal(route.routes(B, A, "car", new Map()).length, 0);
+  assert.equal(
+    route.routes(A, B, "car", new Map([[1, { closed: true }]])).length,
+    0,
+  );
+  assert.equal(route.routes(A, B, "car", new Map()).length, 1);
+});
+test("traffic moves in lanes, respects caps and has no data-free vehicles", () => {
+  const sim = new Simulation(
+      city.roads.filter((r) => r.rank >= 3),
+      city.objects,
+    ),
+    view = {
+      center: HOME,
+      cap: 35,
+      box: { minX: 85.81, minY: 20.26, maxX: 85.85, maxY: 20.31 },
+      zoom: 16,
+    };
+  sim.update(view, flows);
+  sim.tick(0.05);
+  assert.ok(sim.active.length > 5 && sim.active.length <= 35);
+  const start = sim.active.map((a) => a.car.coord);
+  for (let i = 0; i < 20; i++) sim.tick(0.05);
+  assert.ok(sim.active.some((a, i) => dist(start[i], a.car.coord) > 1));
+  for (const a of sim.active) {
+    assert.ok(Number.isFinite(a.car.angle) && Number.isFinite(a.car.speed));
+    assert.ok(!a.lane.rev || !a.lane.road.one);
+    assert.ok(net.nearest(a.car.coord, 30).road);
+  }
+  sim.update(view, new Map());
+  sim.tick(0.05);
+  assert.equal(sim.active.length, 0);
+});
+test("all 17 glTF assets are complete", () => {
+  assert.equal(categories.length, 17);
+  for (let i = 0; i < 17; i++) {
+    const f = readFileSync("public/models/" + i + ".glb");
+    assert.equal(f.readUInt32LE(8), f.length);
+    assert.equal(f.toString("ascii", 0, 4), "glTF");
+  }
+});
+test("MapLibre accepts every local and global style", () => {
+  for (const world of [false, true])
+    for (const theme of [
+      "standard",
+      "dark",
+      "light",
+      "hybrid",
+      "terrain",
+      "satellite",
+      "compare",
+      "heatmap",
+    ]) {
+      set({ theme, dark: theme === "dark" });
+      const errors = validateStyleMin(style(world)).map((e) => e.message);
+      assert.deepEqual(
+        errors,
+        [],
+        theme + " " + world + " " + errors.slice(0, 3).join(),
+      );
+    }
+});
+test("live mode cannot reuse simulated speeds without an API", async () => {
+  await connect(true);
+  assert.equal(get().flows.size, 0);
+  assert.equal(get().incidents.length, 0);
+  assert.ok(get().issue);
+});

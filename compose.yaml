@@ -1,0 +1,50 @@
+services:
+  db:
+    image: postgis/postgis:16-3.5
+    environment:
+      POSTGRES_DB: radar
+      POSTGRES_USER: radar
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set an alphanumeric POSTGRES_PASSWORD in .env}
+    volumes:
+      - pg:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U radar -d radar]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  api:
+    build:
+      context: .
+      target: api
+      args:
+        REQUIREMENTS: ${REQUIREMENTS:-requirements.txt}
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://radar:${POSTGRES_PASSWORD}@db:5432/radar
+      REDIS_URL: redis://redis:6379/0
+      FORWARDED_ALLOW_IPS: "*"
+    volumes:
+      - models:/app/.models
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        VITE_START_LIVE: ${VITE_START_LIVE:-false}
+    depends_on: [api]
+    ports:
+      - "127.0.0.1:8080:80"
+volumes:
+  pg:
+  models:

@@ -1,0 +1,10 @@
+.git
+.openai
+.env*
+node_modules
+**/__pycache__
+.venv
+*.sqlite*
+dist
+.models
+*.osm.pbf
