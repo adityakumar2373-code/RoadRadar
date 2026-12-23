@@ -1770,11 +1770,20 @@ input.split {
     transition: none !important;
   }
 }
+.source-hint button {
+  font: inherit;
+  padding: 10px 12px;
+  color: inherit;
+}
+.source-hint button + button {
+  border-left: 1px solid var(--line);
+  color: var(--ink);
+}
 .source-hint {
   position: absolute;
-  right: var(--g);
+  right: calc(var(--g) + 60px);
   top: calc(var(--g) + var(--top) + 9px);
-  padding: 8px 12px;
+  display: flex;
   font-weight: 610;
   font-size: 0.8rem;
   color: var(--blue);
@@ -1789,4 +1798,25 @@ input.split {
     right: auto;
     font-size: 0.72rem;
   }
+}
+.trip-summary {
+  padding: 15px;
+  margin: 12px 0;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.trip-summary .metrics {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 8px;
+}
+.trip-summary .metrics span:first-child b {
+  color: var(--blue);
+}
+.history-progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--blue);
+  margin: 6px 0;
 }

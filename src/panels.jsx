@@ -229,6 +229,22 @@ function Sources() {
         {s.issue || s.source + " · " + s.flows.size + " covered road segments."}
       </p>
       <p>{s.incidentWarning || "Incident reports · " + s.incidentProvider}</p>
+      <Metrics
+        items={[
+          ["Speed update", s.updated ? clock(s.updated, true) + " IST" : "–"],
+          [
+            "Incident update",
+            s.incidentProvider ? clock(s.incidentTime, true) + " IST" : "–",
+          ],
+          ["Closure matches", s.incidentProvider ? s.closures.size : "–"],
+          ["Device GPS", s.gpsKind === "device" ? "Enabled" : "Off"],
+        ]}
+      />
+      <small>
+        {api
+          ? "Connected service configured. Road history depends on retention settings."
+          : "Current conditions only. History and forecasts require a persistent service."}
+      </small>
       <small>
         Only roads with matching observations are coloured. Vehicles require
         current GPS fixes. Weather and satellite imagery do not supply traffic.
@@ -453,7 +469,8 @@ function Report() {
   );
 }
 function roadSheet(s, r) {
-  const f = s.flows.get(r.id),
+  const closure = s.closures.has(r.id),
+    f = closure ? undefined : s.flows.get(r.id),
     d =
       f?.speed && !f.closed
         ? Math.max(0, Math.round(3.6 * r.length * (1 / f.speed - 1 / f.free)))
@@ -467,6 +484,7 @@ function roadSheet(s, r) {
           {fmt(r.kind)}
           {r.ref ? " · " + r.ref : ""}
         </small>
+        {closure && <b>Reported closed</b>}
         {f && (
           <span className="color-key">
             <i style={{ background: colors[level(f)] }} />
@@ -507,7 +525,11 @@ function roadSheet(s, r) {
         ]}
       />
       <small>
-        {r.tags.fragment ? "OpenFreeMap · traffic unavailable" : s.source}{" "}
+        {closure
+          ? s.incidentProvider
+          : r.tags.fragment
+            ? "OpenFreeMap · traffic unavailable"
+            : s.source}{" "}
         {f && "· " + clock(f.timestamp, true) + " IST"}
       </small>
       <div className="actions">
@@ -773,6 +795,13 @@ export function Sheets() {
           <b>{i.name}</b>
         </div>
         <p>{i.detail}</p>
+        {i.kind === "Road closure" && (
+          <p>
+            {i.closedWays?.some((id) => s.closures.has(id))
+              ? "Matched road segments are excluded from local routes."
+              : "Location only. The router cannot verify the affected road."}
+          </p>
+        )}
         <Metrics
           items={[
             ["Severity", i.severity],

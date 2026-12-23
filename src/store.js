@@ -72,6 +72,7 @@ export const useS = create(() => ({
   incidentWarning: "Waiting for an incident feed.",
   gpsKind: "",
   flows: new Map(),
+  closures: new Set(),
   incidents: [],
   updated: 0,
   issue: "",
@@ -223,6 +224,7 @@ export const isFresh = (t, ms = 300000) =>
   Number.isFinite(t) && Date.now() - t < ms && t <= Date.now() + 30000;
 const noTraffic = () => ({
   flows: new Map(),
+  closures: new Set(),
   incidents: [],
   updated: 0,
   source: "Unavailable",
@@ -230,6 +232,26 @@ const noTraffic = () => ({
   incidentProvider: "",
   incidentTime: 0,
 });
+export function closureIds(incidents) {
+  const ids = new Set();
+  for (const i of incidents) {
+    if (
+      i.kind !== "Road closure" ||
+      !["HERE", "TomTom"].includes(i.source) ||
+      !Array.isArray(i.closedWays)
+    )
+      continue;
+    for (const id of i.closedWays) if (net.byId.get(id)?.one) ids.add(id);
+  }
+  return ids;
+}
+// Keep closure reports out of speed aggregates and forecast observations.
+export function routingFlows({ flows, closures }) {
+  if (!closures?.size) return flows;
+  const result = new Map(flows);
+  for (const id of closures) result.set(id, { id, closed: true });
+  return result;
+}
 export function feedState(d) {
   const current = isFresh(d.timestamp);
   const provider = ["TomTom", "HERE"].includes(d.provider) ? d.provider : null;
@@ -266,6 +288,7 @@ export function feedState(d) {
   );
   return {
     flows,
+    closures: closureIds(incidents),
     incidents,
     source: flows.size ? provider : "No traffic feed",
     updated: flows.size ? d.timestamp : 0,
@@ -358,7 +381,8 @@ export function startData() {
         ? isFresh(i.time, 21600000)
         : isFresh(s.incidentTime) && (!i.end || i.end > Date.now()),
     );
-    if (incidents.length !== s.incidents.length) set({ incidents });
+    if (incidents.length !== s.incidents.length)
+      set({ incidents, closures: closureIds(incidents) });
   };
   setInterval(expire, 5000);
   document.addEventListener("visibilitychange", expire);

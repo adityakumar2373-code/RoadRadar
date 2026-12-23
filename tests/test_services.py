@@ -159,3 +159,31 @@ def test_rankings(client):
         == 50
     )
     assert score(dict(sourceUpdated="2000-01-01T00:00:00Z", results=[entry])) is None
+
+
+def test_training_readiness(client, monkeypatch):
+    monkeypatch.setenv("TRAIN_ROADS", "auto")
+    assert client.get("/history/12").json()["readiness"] == {"enabled": False}
+    assert analytics.training_roads() == []
+    monkeypatch.setattr(db, "history", True)
+    stamp = 1800000000100
+    monkeypatch.setattr(db, "now", lambda: stamp + 1000)
+
+    def observation(timestamp):
+        return dict(
+            id=12, timestamp=timestamp, free=40, speed=30, closed=False, confidence=0.8
+        )
+
+    db.record(
+        dict(
+            provider="HERE",
+            flows=[observation(stamp - i * 300000) for i in range(2016)]
+            + [observation(stamp - 1)],
+        )
+    )
+    status = client.get("/history/12?hours=1").json()["readiness"]
+    assert status["bins"] == status["minimum"] == 2016
+    assert analytics.training_roads() == [12]
+    db.record(dict(provider="TomTom", flows=[observation(stamp + 1)]))
+    assert not analytics.training_roads()
+    assert "Different providers" in analytics.readiness(12)["reason"]

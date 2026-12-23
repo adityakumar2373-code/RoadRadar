@@ -610,7 +610,9 @@ export class SoftwareMap {
     const g = this.g,
       rows = roads
         .filter(
-          (r) => s.flows.has(r.id) && r.rank >= (z < 11 ? 6 : z < 12.5 ? 4 : 3),
+          (r) =>
+            (s.flows.has(r.id) || s.closures.has(r.id)) &&
+            r.rank >= (z < 11 ? 6 : z < 12.5 ? 4 : 3),
         )
         .sort((a, b) => +!!a.tags.bridge - +!!b.tags.bridge || a.rank - b.rank);
     g.save();
@@ -633,7 +635,7 @@ export class SoftwareMap {
     if (s.theme === "heatmap" && s.showFlow) {
       g.globalAlpha = 0.44;
       for (const r of rows) {
-        const l = level(s.flows.get(r.id));
+        const l = s.closures.has(r.id) ? 5 : level(s.flows.get(r.id));
         if (!l) continue;
         for (let n = 0; n < r.length; n += Math.max(50, 26 / this.k)) {
           const { x, y } = this.project(along(r.path, n).coord);
@@ -655,7 +657,7 @@ export class SoftwareMap {
             ? s.dark
               ? "#12213c"
               : "#fff"
-            : colors[level(s.flows.get(r.id))];
+            : colors[s.closures.has(r.id) ? 5 : level(s.flows.get(r.id))];
           g.lineWidth =
             (r.rank === 3 ? 0.72 : r.rank >= 6 ? 1.14 : 1) * w +
             (border ? 1.9 : 0);

@@ -88,3 +88,18 @@ def test_no_forecast_without_observations(monkeypatch, tmp_path):
     assert analytics.train(1) == []
     assert analytics.forecast(1, []) == []
     assert list(tmp_path.iterdir()) == []
+
+
+def test_directed_closure_geometry(monkeypatch):
+    from shapely import LineString, STRtree
+
+    points = [(85.82, 20.27), (85.821, 20.27)]
+    line = LineString(list(map(providers.metric, points)))
+    roads = {1: (line, True), 2: (line, False)}
+    monkeypatch.setattr(
+        providers, "network", lambda: (roads, [1, 2], STRtree([line, line]))
+    )
+    assert providers.closure_ways([points]) == [1]
+    assert providers.closure_ways([points[::-1]]) == []
+    assert providers.closure_ways([points[:1]]) == []
+    assert providers.closure_ways([[points[0], (85.82085, 20.27)]]) == []

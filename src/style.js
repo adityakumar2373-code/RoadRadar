@@ -1,4 +1,4 @@
-import { get, city, net, colors, level, ratio } from "./store.js";
+import { routingFlows, get, city, net, colors, level, ratio } from "./store.js";
 import { landmarks, local, along } from "./geo.js";
 export const satellite =
     import.meta.env?.VITE_SATELLITE_URL ||
@@ -101,7 +101,7 @@ export const journeys = (s) =>
 export function flowData(s) {
   const lines = [],
     heat = [];
-  for (const [id, f] of s.flows) {
+  for (const [id, f] of routingFlows(s)) {
     const r = net.byId.get(id);
     if (!r) continue;
     lines.push(feature(r.path, { id, color: colors[level(f)], r: r.rank }));

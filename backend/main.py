@@ -61,14 +61,13 @@ async def refresh_loop():
 
 async def training_loop():
     """Opt-in, bounded CPU work. Run in one collector process only."""
-    roads = list(
-        dict.fromkeys(
-            int(i.strip())
-            for i in os.getenv("TRAIN_ROADS", "").split(",")
-            if i.strip().isdigit()
-        )
-    )[:10]
-    while db.history and roads:
+    while db.history and os.getenv("TRAIN_ROADS", "").strip():
+        try:
+            roads = await asyncio.to_thread(analytics.training_roads)
+        except Exception:
+            log.error("Could not query training candidates. Retrying in 10 minutes.")
+            await asyncio.sleep(600)
+            continue
         for road in roads:
             try:
                 result = await asyncio.to_thread(analytics.train, road)
@@ -240,6 +239,7 @@ def history(road: int, hours: Literal["1", "6", "24", "168"] = "1"):
     return dict(
         samples=rows,
         trends=analytics.profiles(rows),
+        readiness=analytics.readiness(road),
         predictions=analytics.forecast(road, rows),
     )
 

@@ -1,4 +1,4 @@
-import { disconnect } from "./vehicles.js";
+import { disconnect, candidates } from "./vehicles.js";
 import React, { useState, useMemo, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/inter/index.css";
@@ -566,6 +566,38 @@ function HUD() {
     </>
   );
 }
+function GpsControl({ device }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const fixes = candidates(),
+    fix = fixes[0];
+  const label = device
+    ? !fix
+      ? "Waiting for GPS"
+      : fix.speed == null
+        ? "My GPS"
+        : Math.round(fix.speed) + " km/h"
+    : "Fleet GPS · " + fixes.length;
+  return (
+    <div className="source-hint glass">
+      <button title="View GPS readings" onClick={() => panel("vehicles")}>
+        {label}
+      </button>
+      <button
+        aria-label="Stop GPS tracking"
+        onClick={() => {
+          disconnect();
+          toast("GPS disconnected.");
+        }}
+      >
+        Stop
+      </button>
+    </div>
+  );
+}
 function App() {
   const s = useS();
   return (
@@ -603,18 +635,7 @@ function App() {
             </>
           )}
           <Header />
-          {s.gps && (
-            <button
-              className="source-hint glass"
-              onClick={() => {
-                disconnect();
-                panel();
-                toast("GPS disconnected.");
-              }}
-            >
-              {s.gpsKind === "device" ? "My GPS · Stop" : "Fleet GPS · Stop"}
-            </button>
-          )}
+          {s.gps && <GpsControl device={s.gpsKind === "device"} />}
           <Controls />
           <HUD />
           {s.panel && <Sheets key={s.panel} />}

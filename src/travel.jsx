@@ -45,7 +45,9 @@ import {
   drawModel,
   startGPS,
   startDevice,
+  tripStats,
 } from "./vehicles.js";
+import { duration } from "./trip.js";
 import { modes } from "./router.js";
 
 function Model({ v }) {
@@ -83,10 +85,43 @@ function Model({ v }) {
     />
   );
 }
+function Trip({ fix }) {
+  const t = tripStats();
+  const avg = t.seconds
+    ? ((3.6 * t.metres) / t.seconds).toFixed(1) + " km/h"
+    : "–";
+  return (
+    <div className="trip-summary">
+      <div className="between">
+        <b>My trip</b>
+        <small>
+          {fix ? "±" + Math.round(fix.accuracy) + " m" : "Waiting for location"}
+        </small>
+      </div>
+      <Metrics
+        items={[
+          [
+            "Speed now",
+            fix?.speed != null ? Math.round(fix.speed) + " km/h" : "–",
+          ],
+          ["Average", avg],
+          ["Est. distance", t.seconds ? meters(t.metres) : "–"],
+          ["Measured time", duration(t.seconds)],
+          ["Below 2 km/h", t.speedSeconds ? duration(t.stopped) : "–"],
+          ["Skipped intervals", t.gaps],
+        ]}
+      />
+      <small>
+        Only measured intervals count. Weak fixes and long gaps are skipped.
+        Stopping GPS clears the totals.
+      </small>
+    </div>
+  );
+}
 function Car({ v }) {
   const s = useS(),
     r = net.byId.get(v.road),
-    f = s.flows.get(v.road);
+    f = s.closures.has(v.road) ? { closed: true } : s.flows.get(v.road);
   return (
     <Sheet title={categories[v.type]} cls="tracking" back="vehicles">
       <div className="between">
@@ -140,6 +175,7 @@ function Car({ v }) {
           Street level
         </button>
       </div>
+      {v.device && <Trip fix={v} />}
       <button
         className="link block"
         onClick={() => {
@@ -179,6 +215,7 @@ export function Fleet() {
           <button className="primary" onClick={disconnect}>
             Stop {s.gpsKind === "device" ? "my location" : "fleet GPS"}
           </button>
+          {s.gpsKind === "device" && <Trip fix={list[0]} />}
           <h3>Received · {candidates().length}</h3>
           {!list.length && <small>Waiting for fresh GPS positions…</small>}
           {list.map((v) => (

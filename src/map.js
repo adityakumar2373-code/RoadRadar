@@ -30,6 +30,7 @@ import {
   store,
   homeZoom,
   startData,
+  routingFlows,
   weather,
   toast,
 } from "./store.js";
@@ -345,16 +346,17 @@ export function init() {
       s.ri !== p.ri ||
       s.selected !== p.selected ||
       s.panel !== p.panel;
+    const roadChange = s.flows !== p.flows || s.closures !== p.closures;
     if (s.software) {
       if (
         routes ||
-        s.flows !== p.flows ||
+        roadChange ||
         s.showFlow !== p.showFlow ||
         s.split !== p.split
       )
         map.redraw();
     } else if (map.getSource("flows")) {
-      if (s.flows !== p.flows) {
+      if (roadChange) {
         const [f, h] = flowData(s);
         map.getSource("flows").setData(f);
         map.getSource("heat").setData(h);
@@ -377,18 +379,32 @@ export function init() {
     if (
       s.mode === "live" &&
       !s.replay &&
-      s.flows !== p.flows &&
-      s.routes[s.ri]?.ids?.some((id) => {
-        const a = p.flows.get(id),
-          b = s.flows.get(id);
-        return (
-          a?.speed !== b?.speed ||
-          a?.closed !== b?.closed ||
-          a?.free !== b?.free
-        );
-      })
-    )
+      roadChange &&
+      s.routes.some((route) =>
+        route.ids?.some((id) => {
+          if (s.closures.has(id) !== p.closures.has(id)) return true;
+          const a = p.flows.get(id),
+            b = s.flows.get(id);
+          return (
+            a?.speed !== b?.speed ||
+            a?.closed !== b?.closed ||
+            a?.free !== b?.free
+          );
+        }),
+      )
+    ) {
+      if (
+        s.routes.some((route) =>
+          route.ids?.some(
+            (id) => s.closures.has(id) || s.flows.get(id)?.closed,
+          ),
+        )
+      ) {
+        set({ routes: [], ri: 0, preview: false });
+        toast("Road closure reported. Checking alternatives…");
+      }
       plan(true);
+    }
   });
   comparison();
   fleet(map, box);
@@ -427,6 +443,7 @@ export async function plan(auto = false) {
     end: b,
     travel: mode,
     flows,
+    closures,
     mode: requestMode,
     replay: requestTime,
   } = get();
@@ -458,7 +475,13 @@ export async function plan(auto = false) {
           clearTimeout(timer);
           reject(Error("Route worker unavailable."));
         };
-        worker.postMessage({ id, start: a.coord, end: b.coord, mode, flows });
+        worker.postMessage({
+          id,
+          start: a.coord,
+          end: b.coord,
+          mode,
+          flows: routingFlows({ flows, closures }),
+        });
       });
     } else {
       if (mode !== "car")
@@ -493,7 +516,12 @@ export async function plan(auto = false) {
       get().replay !== requestTime
     )
       return;
-    if (get().flows !== flows && routes[0]?.ids) return plan(auto);
+    if (
+      (get().flows !== flows || get().closures !== closures) &&
+      local(a.coord) &&
+      local(b.coord)
+    )
+      return plan(auto);
     set({ routes, ri: 0 });
     if (!routes.length)
       return toast(

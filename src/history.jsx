@@ -82,7 +82,8 @@ export function History({ road }) {
       ...points.map((o) => o.speed),
     ),
     n = points.length,
-    tr = data?.trends;
+    tr = data?.trends,
+    progress = data?.readiness;
   const x = (i) =>
       5 +
       (290 * (points[i].ts - points[0].ts)) /
@@ -98,6 +99,29 @@ export function History({ road }) {
           select(0);
         }}
       />
+      {!s.replay && progress && (
+        <div className="trip-summary">
+          <b>Forecast readiness</b>
+          {progress.enabled ? (
+            <>
+              <progress
+                className="history-progress"
+                aria-label="History collected"
+                value={Math.min(progress.bins, progress.minimum)}
+                max={progress.minimum}
+              />
+              <small>
+                {progress.bins.toLocaleString()} of{" "}
+                {progress.minimum.toLocaleString()} required five-minute
+                intervals · last 30 days
+              </small>
+              {!data.predictions?.length && <p>{progress.reason}</p>}
+            </>
+          ) : (
+            <p>Traffic history storage is disabled on the server.</p>
+          )}
+        </div>
+      )}
       {p ? (
         <>
           <svg
@@ -150,7 +174,7 @@ export function History({ road }) {
             </small>
             <b>{p.speed} km/h</b>
           </div>
-          {!s.replay && !data?.predictions?.length && (
+          {!s.replay && !progress && !data?.predictions?.length && (
             <p>
               Forecast unavailable. A validated model and recent observations
               are required.
@@ -222,6 +246,7 @@ export function Playback() {
         replay: time,
         updated: time,
         incidents: [],
+        closures: new Set(),
         issue: "",
         incidentProvider: "",
         incidentWarning: "Incident history unavailable.",

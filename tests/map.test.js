@@ -151,3 +151,80 @@ test("source and freshness gates are independent for incidents and speeds", () =
     0,
   );
 });
+
+test("provider closure reroutes without inserting a speed measurement", () => {
+  const r = city.roads.find((r) => r.one && r.rank >= 3);
+  const timestamp = Date.now(),
+    event = {
+      kind: "Road closure",
+      source: "HERE",
+      closedWays: [r.id],
+      coord: HOME,
+    };
+  const feed = {
+    provider: "HERE",
+    timestamp,
+    flows: [],
+    incidents: [event],
+    incidentTime: timestamp,
+    incidentProvider: "HERE",
+  };
+  const state = bindings.feedState(feed);
+  assert.equal(state.flows.size, 0);
+  assert.equal(bindings.routingFlows(state).get(r.id).closed, true);
+  const a = HOME,
+    b = [85.84, 20.28],
+    c = [85.839, 20.284];
+  const direct = road([r.id, "primary", "Direct", "", true, 1, 50, {}, [a, b]]);
+  const detour = road([
+    -9,
+    "primary",
+    "Detour",
+    "",
+    true,
+    1,
+    50,
+    {},
+    [a, c, b],
+  ]);
+  const graph = new Router([direct, detour]);
+  assert.deepEqual(
+    graph.routes(a, b, "car", bindings.routingFlows(state))[0].ids,
+    [-9],
+  );
+  assert.equal(
+    bindings.feedState({ ...feed, incidentTime: 0 }).closures.size,
+    0,
+  );
+  assert.equal(
+    bindings.closureIds([{ ...event, source: "Community · verified" }]).size,
+    0,
+  );
+});
+
+test("trip totals ignore poor fixes, gaps and uncertain stationary positions", async () => {
+  const { startTrip, extendTrip, duration } = await import("../src/trip.js");
+  const a = { coord: HOME, timestamp: 1000, speed: 36, accuracy: 5 };
+  const b = { ...a, coord: [HOME[0] + 0.001, HOME[1]], timestamp: 11000 };
+  const t = extendTrip(startTrip(), a, b);
+  assert.equal(t.metres, 100);
+  assert.equal(t.seconds, 10);
+  assert.equal(extendTrip(t, a, { ...b, accuracy: 60 }).gaps, 1);
+  assert.equal(extendTrip(t, a, { ...b, timestamp: 20000 }).seconds, 10);
+  assert.equal(
+    extendTrip(t, a, { ...b, coord: HOME, speed: null }).metres,
+    100,
+  );
+  assert.equal(
+    extendTrip(t, { ...a, speed: 0 }, { ...b, coord: HOME, speed: 0 }).stopped,
+    10,
+  );
+  assert.equal(duration(3661), "01:01:01");
+  assert.deepEqual(Object.keys(t).sort(), [
+    "gaps",
+    "metres",
+    "seconds",
+    "speedSeconds",
+    "stopped",
+  ]);
+});

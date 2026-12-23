@@ -10,6 +10,7 @@ import {
   night,
 } from "./store.js";
 import { move, rad, mx, lerp, dist } from "./geo.js";
+import { startTrip, extendTrip } from "./trip.js";
 import { sizes, paints, mesh } from "./models.js";
 const shapes = new Map();
 function tint(c, k) {
@@ -105,6 +106,8 @@ let map,
 const picked = [];
 let watcher = null,
   session = 0;
+let totals = startTrip();
+export const tripStats = () => totals;
 const current = (c) =>
   c?.authorized === true &&
   Number.isFinite(c.timestamp) &&
@@ -129,6 +132,7 @@ export function hitCar(p) {
 
 function clearFeed() {
   session++;
+  totals = startTrip();
   clearInterval(gpsTimer);
   if (watcher !== null) navigator.geolocation.clearWatch(watcher);
   watcher = null;
@@ -188,7 +192,8 @@ export function startDevice(type) {
           coord: [c.longitude, c.latitude],
           timestamp,
         });
-        if (!current(point)) return;
+        if (!current(point) || timestamp <= gpsFixes[0]?.timestamp) return;
+        totals = extendTrip(totals, gpsFixes[0], point);
         gpsFixes = [point];
         if (first) {
           first = false;

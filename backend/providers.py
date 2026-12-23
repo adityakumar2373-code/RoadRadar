@@ -65,6 +65,23 @@ def matches(path):
     return result
 
 
+def closure_ways(lines):
+    """Only accept a full, directed, close match on a one-way carriageway."""
+    roads = network()[0]
+    result = set()
+    for line in lines:
+        if len(line) < 2:
+            continue
+        shape = LineString(list(map(metric, line)))
+        for road_id, offset in matches(line):
+            road, one_way = roads[road_id]
+            if not one_way or offset > 5 or road.length < 12:
+                continue
+            if shape.buffer(5).covers(road):
+                result.add(road_id)
+    return sorted(result)
+
+
 def flow(id, v, free, closed, confidence, stamp):
     if v is None or free is None or not 0 <= v < 250 or not 0 < free < 250:
         return None
@@ -187,6 +204,11 @@ async def incidents(client, key):
                 time=start,
                 end=end,
                 source="TomTom",
+                closedWays=(
+                    closure_ways([g["coordinates"]])
+                    if kind == "Road closure" and g["type"] == "LineString"
+                    else []
+                ),
                 delay=round(delay / 60) if delay is not None and delay >= 0 else None,
             )
         )
@@ -255,6 +277,7 @@ async def here_incidents(client, key):
                 time=start,
                 end=end,
                 source="HERE",
+                closedWays=closure_ways(paths(row)) if kind == "Road closure" else [],
                 delay=None,
             )
         )
@@ -288,6 +311,22 @@ async def get_incidents(client, hk, tt):
     return await here_incidents(client, hk)
 
 
+def unavailable(provider, service, exc):
+    # Provider error bodies and request URLs can contain credentials.
+    reason = "check provider availability"
+    if isinstance(exc, httpx.HTTPStatusError):
+        reason = {
+            401: "check the API key",
+            403: "check plan and region access",
+            429: "provider quota reached",
+        }.get(exc.response.status_code, reason)
+    elif isinstance(exc, httpx.TimeoutException):
+        reason = "provider timed out"
+    elif isinstance(exc, ValueError) and str(exc).startswith("Expired"):
+        reason = "provider data expired"
+    return f"{provider} {service} unavailable · {reason}."
+
+
 async def refresh():
     tt = os.getenv("TOMTOM_API_KEY")
     hk = os.getenv("HERE_API_KEY")
@@ -306,14 +345,12 @@ async def refresh():
             return_exceptions=True,
         )
     if isinstance(speeds, Exception):
-        d["issue"] = (
-            d["provider"] + " traffic unavailable. Check access, freshness and quota."
-        )
+        d["issue"] = unavailable(d["provider"], "traffic", speeds)
     else:
         d["timestamp"], d["flows"] = speeds
     source = "TomTom" if tt else "HERE"
     if isinstance(events, Exception):
-        d["incidentWarning"] = source + " incidents unavailable."
+        d["incidentWarning"] = unavailable(source, "incidents", events)
     else:
         d["incidentProvider"] = source
         d["incidentTime"], d["incidents"] = events

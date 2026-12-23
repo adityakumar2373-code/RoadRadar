@@ -11,6 +11,71 @@ folder = Path(os.getenv("MODEL_DIR") or ".models")
 ZONE = ZoneInfo("Asia/Kolkata")
 
 
+MIN_BINS = 2016
+BIN_MS = 300000
+WINDOW_MS = 30 * 86400000
+
+
+def training_roads():
+    config = os.getenv("TRAIN_ROADS", "").strip()
+    if not db.history:
+        return []
+    if config.lower() != "auto":
+        return list(
+            dict.fromkeys(
+                int(i.strip()) for i in config.split(",") if i.strip().isdigit()
+            )
+        )[:10]
+    stamp = db.now()
+    # Both database engines use integer division for integer timestamps.
+    return [
+        row["road"]
+        for row in db.query(
+            """
+        SELECT road, COUNT(DISTINCT ts / 300000) AS bins FROM observations
+        WHERE ts>=:cut AND ts<=:stamp
+        GROUP BY road
+        HAVING COUNT(DISTINCT provider)=1 AND MIN(provider) IN ('HERE','TomTom')
+          AND MAX(ts)>:recent AND COUNT(DISTINCT ts / 300000)>=:minimum
+        ORDER BY bins DESC, road ASC LIMIT 10
+    """,
+            cut=stamp - WINDOW_MS,
+            stamp=stamp,
+            recent=stamp - BIN_MS,
+            minimum=MIN_BINS,
+        )
+    ]
+
+
+def readiness(road):
+    if not db.history:
+        return {"enabled": False}
+    stamp = db.now()
+    row = db.query(
+        """
+        SELECT COUNT(DISTINCT ts / 300000) AS bins,
+        COUNT(DISTINCT provider) AS sources, MAX(ts) AS latest
+        FROM observations WHERE road=:road AND ts>=:cut AND ts<=:stamp
+    """,
+        road=road,
+        cut=stamp - WINDOW_MS,
+        stamp=stamp,
+    )[0]
+    if row["sources"] > 1:
+        reason = (
+            "Different providers in the training window. A single source is required."
+        )
+    elif row["bins"] < MIN_BINS:
+        reason = "Collecting observations. Missing intervals are skipped."
+    elif stamp - row["latest"] >= BIN_MS:
+        reason = "Waiting for a fresh speed observation."
+    else:
+        reason = (
+            "History minimum met. Forecasts require a model that beats the baseline."
+        )
+    return dict(enabled=True, bins=row["bins"], minimum=MIN_BINS, reason=reason)
+
+
 def profiles(rows):
     if len(rows) < 24:
         return None
@@ -64,14 +129,14 @@ def train(road):
         raise ValueError("Observation retention is disabled.")
     rows = db.series(road, 24 * 30)
     if (
-        len(rows) < 2016
+        len(rows) < MIN_BINS
         or {r["provider"] for r in rows} not in ({"HERE"}, {"TomTom"})
         or not 0 <= db.now() - rows[-1]["ts"] < 300000
     ):
         return []
     df = frame(rows)
     if (
-        df["load"].count() < 2016
+        df["load"].count() < MIN_BINS
         or (df.index[-1] - df.index[0]).total_seconds() < 604500
     ):
         return []
