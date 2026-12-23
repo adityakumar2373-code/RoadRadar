@@ -138,3 +138,9 @@ For separate hosting, deploy the API using the api target of Dockerfile on a per
 
 - Global maps and online car routing can extend beyond Bhubaneswar. Matched traffic and detailed local routing cover only the bundled area. For two-way ways a single matched speed may represent just one direction. Road closure markers are reports. The local router skips closed flow segments and directed one-way segments fully covered by a provider closure line within five metres. Point-only reports and two-way incident matches stay informational. Road matching can be imperfect. These exclusions do not apply to external OSRM routes. Delay compares segment travel time at reported and free-flow speeds for covered distances only. Uncovered travel times, mileage-based fuel and arrival times are estimates. Check tolls, turn restrictions and signage locally. Alerts require the page to stay open.
 - The older simulator files remain isolated for regression tests. The production application imports neither the simulator nor its worker.
+
+### Vercel traffic overlay
+
+With TOMTOM_API_KEY and a fresh TomTom speed feed, the standard traffic layer requests relative flow PNG tiles for the viewport in the India region (zoom 6–16 with overzoom). Traffic colours are provider estimates. The separate numeric samples, routing adjustments and incident queries still cover configured Bhubaneswar roads or bounds. Replay and heatmaps exclude these tiles. Local Vite alone does not serve the Python functions.
+
+Each distinct tile can consume a separate TomTom request per refresh, pan or zoom. Monitor usage in MyTomTom and set Vercel rate limits for /api/flow before wider distribution. The endpoint requests two-minute CDN caching. Verify redistribution, cache permissions and evaluation limits for your plan. Failed requests return no imagery.

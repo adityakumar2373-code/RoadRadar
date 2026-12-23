@@ -548,6 +548,7 @@ function HUD() {
               </a>
             </>
           )}
+          {s.source === "TomTom" && " · © TomTom"}
           {s.theme === "terrain" && " · Mapzen terrain"} ·{" "}
           <button onClick={() => open("sources")}>Sources</button>
         </span>

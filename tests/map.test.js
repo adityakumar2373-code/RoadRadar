@@ -228,3 +228,12 @@ test("trip totals ignore poor fixes, gaps and uncertain stationary positions", a
     "stopped",
   ]);
 });
+
+test("live tiles expire with observations and never mix into playback", async () => {
+  const { flowUrl } = await import("../src/flowTiles.js");
+  const s = { source: "TomTom", updated: 240000, showFlow: true };
+  assert.match(flowUrl(s), /\/api\/flow\?z=\{z\}&x=\{x\}&y=\{y\}&v=2$/);
+  for (const change of [{ updated: 0 }, { replay: {} }, { source: "HERE" },
+    { showFlow: false }, { theme: "heatmap" }])
+    assert.equal(flowUrl({ ...s, ...change }), "");
+});

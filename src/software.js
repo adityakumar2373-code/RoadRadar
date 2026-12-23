@@ -1,3 +1,4 @@
+import { flowUrl } from "./flowTiles.js";
 import RBush from "rbush";
 import { VectorTile } from "@mapbox/vector-tile";
 import Pbf from "pbf";
@@ -36,7 +37,8 @@ let template,
   last = 0;
 async function request(mode, x, y, z, dark, key, redraw) {
   try {
-    let tpl = mode === "sat" ? satellite : dem;
+    let tpl =
+      mode === "flow" ? flowUrl(get()) : mode === "sat" ? satellite : dem;
     if (mode === "world") {
       template ??= fetch("https://tiles.openfreemap.org/planet")
         .then((r) => r.json())
@@ -113,8 +115,8 @@ async function request(mode, x, y, z, dark, key, redraw) {
       }
     } else {
       const img = await createImageBitmap(await r.blob());
-      c.width = c.height = 256;
-      g.drawImage(img, 0, 0, 256, 256);
+      c.width = c.height = mode === "flow" ? img.width : 256;
+      g.drawImage(img, 0, 0, c.width, c.height);
       img.close();
       if (mode === "relief") {
         const pixels = g.getImageData(0, 0, 256, 256),
@@ -135,7 +137,11 @@ async function request(mode, x, y, z, dark, key, redraw) {
     setTimeout(() => tiles.delete(key), 20000);
     if (Date.now() - last > 20000) {
       last = Date.now();
-      toast("Some map tiles could not load. Check your connection.");
+      toast(
+        mode === "flow"
+          ? "Some TomTom traffic tiles are unavailable."
+          : "Some map tiles could not load. Check your connection.",
+      );
     }
   }
 }
@@ -414,9 +420,9 @@ export class SoftwareMap {
     const b = this.box(),
       g = this.g;
     let z = clamp(
-      Math.round(this.cam.zoom) + (mode === "world" ? 0 : 1),
+      Math.round(this.cam.zoom) + (mode === "world" || mode === "flow" ? 0 : 1),
       1,
-      mode === "sat" ? satZoom : 14,
+      mode === "flow" ? 16 : mode === "sat" ? satZoom : 14,
     );
     let a = tile([b.minX, b.maxY], z),
       c = tile([b.maxX, b.minY], z);
@@ -425,10 +431,22 @@ export class SoftwareMap {
       a = a.map((i) => i / 2);
       c = c.map((i) => i / 2);
     }
+    const overlay = mode === "flow" ? flowUrl(get()) : "";
+    if (overlay && z < 6) return;
+    const nw = tile([68, 38], z),
+      se = tile([98, 6], z);
     for (let x = Math.floor(a[0]); x <= c[0]; x++)
       for (let y = Math.floor(a[1]); y <= c[1]; y++) {
         if (y < 0 || y >= 2 ** z) continue;
-        const k = [mode, z, x, y, get().dark].join("-");
+        if (
+          overlay &&
+          (x < Math.floor(nw[0]) ||
+            x > se[0] ||
+            y < Math.floor(nw[1]) ||
+            y > se[1])
+        )
+          continue;
+        const k = [overlay || mode, z, x, y, get().dark].join("-");
         if (!tiles.has(k)) {
           if (tiles.size > 180) tiles.delete(tiles.keys().next().value);
           tiles.set(k, null);
@@ -529,6 +547,7 @@ export class SoftwareMap {
       g.stroke();
     }
     if (!world && z >= 14.2 && s.buildings) this.build(b, s.dark, sat);
+    if (z >= 6 && flowUrl(s)) this.raster("flow");
     if (z >= 6) this.flow(roads, s, z);
     if (!world && s.labels && s.theme !== "satellite")
       this.names(roads, s, sat);

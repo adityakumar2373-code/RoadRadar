@@ -103,3 +103,17 @@ def test_directed_closure_geometry(monkeypatch):
     assert providers.closure_ways([points[::-1]]) == []
     assert providers.closure_ways([points[:1]]) == []
     assert providers.closure_ways([[points[0], (85.82085, 20.27)]]) == []
+
+
+def test_flow_tile_proxy(monkeypatch):
+    from api import flow
+    query = f"z=6&x=47&y=28&v={int(flow.time.time() // 120)}"
+    monkeypatch.delenv("TOMTOM_API_KEY", raising=False)
+    assert flow.fetch_tile(query) == (503, b"")
+    monkeypatch.setenv("TOMTOM_API_KEY", "secret")
+    for invalid in [query + "&key=other", query.replace("x=47", "x=1"), query.split("&v")[0]+"&v=0"]:
+        assert flow.fetch_tile(invalid) == (400, b"")
+    for status, body, expected in [(429, b"secret", 429), (403, b"secret", 502),
+                                    (200, b"html", 502), (200, b"\x89PNG\r\n\x1a\n", 200)]:
+        monkeypatch.setattr(flow.httpx, "get", lambda *a, **kw: httpx.Response(status, content=body))
+        assert flow.fetch_tile(query) == (expected, body if expected == 200 else b"")

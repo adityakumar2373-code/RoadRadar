@@ -1,3 +1,4 @@
+import { flowUrl, syncFlow } from "./flowTiles.js";
 import ml from "maplibre-gl";
 import { SoftwareMap } from "./software.js";
 import {
@@ -249,7 +250,11 @@ export function init() {
   map.on("error", (e) => {
     if (Date.now() - loadTime > 18000) {
       loadTime = Date.now();
-      toast("Some map layers could not load. Check the connection.");
+      toast(
+        e.sourceId === "tomtom"
+          ? "Some TomTom traffic tiles are unavailable."
+          : "Some map layers could not load. Check the connection.",
+      );
     }
     console.warn(e.error.message);
   });
@@ -275,6 +280,7 @@ export function init() {
     weatherTimer = setTimeout(() => weather(), 850);
   });
   map.on("style.load", () => {
+    syncFlow(map, get());
     blocks();
     set({ ready: true });
   });
@@ -356,6 +362,7 @@ export function init() {
       )
         map.redraw();
     } else if (map.getSource("flows")) {
+      if (flowUrl(s) !== flowUrl(p)) syncFlow(map, s);
       if (roadChange) {
         const [f, h] = flowData(s);
         map.getSource("flows").setData(f);

@@ -246,8 +246,10 @@ function Sources() {
           : "Current conditions only. History and forecasts require a persistent service."}
       </small>
       <small>
-        Only roads with matching observations are coloured. Vehicles require
-        current GPS fixes. Weather and satellite imagery do not supply traffic.
+        TomTom map colours show relative traffic speeds where available in India
+        at zoom 6 or closer. Only matched speed samples contribute to
+        statistics. Vehicles require current GPS fixes. Weather and satellite
+        imagery do not supply traffic.
       </small>
       <button className="primary" onClick={() => connect()}>
         <RefreshCw />
@@ -332,11 +334,13 @@ function Traffic() {
         ]}
       />
       <small>
-        Speed and congestion are averages for the covered segments only.
-        Congestion measures speed loss against free flow. No measured vehicle
-        count is available.
+        These averages cover sampled Bhubaneswar segments only. TomTom map
+        colours show relative speed separately. Uncoloured roads have no
+        displayed reading. Congestion measures speed loss against free flow. No
+        measured vehicle count is available.
       </small>
       <hr />
+      <small>Speed sample thresholds</small>
       {levels.map((v, i) => (
         <div className="color-key" key={v}>
           <i style={{ background: colors[i] }} />
