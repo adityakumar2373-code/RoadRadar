@@ -1,5 +1,13 @@
 {
   "framework": "vite",
+  "headers": [
+    {
+      "source": "/sw.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache, must-revalidate" }
+      ]
+    }
+  ],
   "functions": {
     "api/traffic.py": {
       "includeFiles": "{backend/__init__.py,backend/providers.py,public/data/city.bin}",
